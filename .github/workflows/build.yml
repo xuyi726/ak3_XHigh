@@ -763,12 +763,11 @@ jobs:
         working-directory: ${{ env.KERNEL_ROOT }}
         run: bash "$GITHUB_WORKSPACE/scripts/ksu_uapi_sync/sync_uapi.sh" KernelSU
 
-      # 上游 2026-11-28 把 LSM 注册重构成 kernel/hook/lsm/*.c 的纯函数指针劫持，
-      # 不再调用 security_add_hooks()，6.8+ 的 lsm_id 补丁已作废并删除；
-      # 仍保留：kpm super_access.c 的 netlink_kernel_cfg.cb_mutex（6.11 移除）
-      # 按条件编译深度检测注入；seccomp 过滤模式在旧版 lsm_hook.c 上生效，
-      # 上游重构后脚本只告警跳过（见 apply.sh）。
-      - name: 应用 SukiSU-Nova 内核 API 兼容补丁 (6.11+ netlink cb_mutex)
+      # 上游 2026-11-28 重构 LSM 注册（kernel/hook/lsm/*.c）并用
+      # KSU_NETLINK_CFG_HAS_CB_MUTEX 自行守卫 cb_mutex 后，lsm_id 补丁、cb_mutex
+      # 兼容与 LSM 槽位预留都已删除；这里只剩 seccomp 过滤模式补丁
+      # （改 kernel/hook/setuid_hook.c，旧布局 lsm_hook.c 仍兼容）。
+      - name: 应用 SukiSU-Nova 内核兼容补丁 (seccomp 过滤模式)
         if: inputs.ksu_variant == 'SukiSU-Nova'
         working-directory: ${{ env.KERNEL_ROOT }}
         run: bash "$GITHUB_WORKSPACE/scripts/sukisu_nova_compat/apply.sh" KernelSU
