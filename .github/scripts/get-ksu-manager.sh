@@ -95,25 +95,16 @@ fi
 
 mkdir -p manager-artifacts
 
-# SukiSU-Nova 的新正式版只在 Forgejo 留发布说明，APK 改发 CNB；旧 CNB 仓库
-# 又可能不可公开读取。没有附件时仍必须锁定该正式标签的内核版本，不能退回
-# 旧的有附件 Release，也不能拿 manager-ci 的新版管理器凑数。
+# SukiSU-Nova 正式版没有可用 APK 时，管理器改用最新测试版；
+# 不锁定内核提交，AK3 产物版本仍与管理器版本一致。
 if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${MANAGER_SOURCE:-ci}" = "release" ] \
   && [ "${PIN_MODE:-pin}" != "head" ] && [ -z "${REL_APK_URL:-}" ]; then
-  REL_KSU_VERSION=$(ksu_version_of "$REL_COMMIT")
-  if ! [[ "$REL_KSU_VERSION" =~ ^[0-9]+$ ]]; then
-    echo "::error::无法计算正式版 $REL_TAG (${REL_COMMIT:0:8}) 的 KSU 版本"
-    echo "ksuCommit=" >> "$GITHUB_OUTPUT"
-    exit 1
-  fi
-  echo "::notice title=正式版无管理器附件::Release $REL_TAG 未提供可下载的 Forgejo APK；内核锁定版本 $REL_KSU_VERSION（${REL_COMMIT:0:8}），本次不上传管理器"
-  echo "MANAGER_VERSION=$REL_KSU_VERSION" >> "$GITHUB_ENV"
-  {
-    echo "managerVer=$REL_KSU_VERSION"
-    echo "ksuCommit=$REL_COMMIT"
-    echo "channelTag=$REL_TAG"
-  } >> "$GITHUB_OUTPUT"
-  exit 0
+  echo "::notice title=正式版管理器回退::Release $REL_TAG 没有可下载的 Forgejo APK，管理器改用最新测试版，内核不锁定提交"
+  MANAGER_SOURCE=ci
+  CHANNEL_KIND=latest
+  PIN_MODE=head
+  SKIP_KERNEL_PIN=1
+  echo "CHANNEL_KIND=latest" >> "$GITHUB_ENV"
 fi
 
 # ==================== A. 正式通道：官方 Release 管理器 ====================
@@ -241,6 +232,7 @@ fi
 # SukiSU-Nova 在上面单独处理（上游 Forgejo 的 Actions 产物）；这里只处理仍托管在
 # GitHub 的两种变体，直接取官方 CI 产出的管理器包，并按该构建提交锁定内核。
 # ---------- SukiSU-Nova 最新通道：cnb.cool 滚动测试包 / 上游 Forgejo 产物 ----------
+# 正式版无 APK 时也会切换到这里，按测试版管理器锁定对应内核提交。
 # cnb.cool 上的滚动测试包不是 Release 附件：sukisu-nova/Release 是一个仓库，
 # manager-ci 分支里放 manifest.json（版本、构建提交、资产列表）与 apks/（各 ABI 的
 # APK）。该仓库公开，raw 地址匿名可读，所以最新通道不再依赖令牌；配置了 CNB_TOKEN
@@ -292,6 +284,15 @@ if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${PIN_MODE:-pin}" = "head" ]; then
         CNB_SHA=$(printf '%s' "$CNB_BODY" | sed -n 's/^- Commit: `\([0-9a-fA-F]\{7,40\}\)`.*/\1/p' | head -n 1)
         CNB_BRANCH=$(printf '%s' "$CNB_BODY" | sed -n 's/^- Branch: `\([^`]*\)`.*/\1/p' | head -n 1)
         if [[ "${MANAGER_VERSION:-}" =~ ^[0-9]+$ ]]; then
+          if [ "${SKIP_KERNEL_PIN:-0}" = "1" ]; then
+            echo "正式版无 APK：管理器 $MANAGER_VERSION 取自最新测试版，内核不锁定提交，AK3 版本对齐 $MANAGER_VERSION"
+            echo "MANAGER_VERSION=$MANAGER_VERSION" >> "$GITHUB_ENV"
+            {
+              echo "managerVer=$MANAGER_VERSION"
+              echo "ksuCommit="
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -n "$CNB_BRANCH" ] && [ "$CNB_BRANCH" != "$EXPECTED_BRANCH" ]; then
             echo "::warning title=SukiSU-Nova 最新通道::cnb 测试包的构建分支是 $CNB_BRANCH（非 $EXPECTED_BRANCH），内核仍按该提交对齐"
           fi
@@ -361,6 +362,16 @@ if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${PIN_MODE:-pin}" = "head" ]; then
     echo "::error::无法从上游 Manager APK 文件名解析版本（$(basename "$APK_FILE")）"
     echo "ksuCommit=" >> $GITHUB_OUTPUT
     exit 1
+  fi
+
+  if [ "${SKIP_KERNEL_PIN:-0}" = "1" ]; then
+    echo "正式版无 APK：管理器 $MANAGER_VERSION 取自最新测试版，内核不锁定提交，AK3 版本对齐 $MANAGER_VERSION"
+    echo "MANAGER_VERSION=$MANAGER_VERSION" >> "$GITHUB_ENV"
+    {
+      echo "managerVer=$MANAGER_VERSION"
+      echo "ksuCommit="
+    } >> "$GITHUB_OUTPUT"
+    exit 0
   fi
 
   RUN_JSON=$(curl -s --fail --max-time 30 "$API_BASE/actions/runs/$ART_RUN" 2>/dev/null || true)
