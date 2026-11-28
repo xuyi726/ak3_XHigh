@@ -95,15 +95,15 @@ fi
 
 mkdir -p manager-artifacts
 
-# SukiSU-Nova 正式版没有可用 APK 时，管理器改用最新测试版；
-# 不锁定内核提交，AK3 产物版本仍与管理器版本一致。
+# SukiSU-Nova 正式版没有可用 APK 时，管理器改用最新测试版，
+# 内核按该测试版管理器的构建提交对齐（否则 AK3 版本会随上游 HEAD 多走一号，
+# 出现管理器 35112 / 产物 35113 这种错位）。
 if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${MANAGER_SOURCE:-ci}" = "release" ] \
   && [ "${PIN_MODE:-pin}" != "head" ] && [ -z "${REL_APK_URL:-}" ]; then
-  echo "::notice title=正式版管理器回退::Release $REL_TAG 没有可下载的 Forgejo APK，管理器改用最新测试版，内核不锁定提交"
+  echo "::notice title=正式版管理器回退::Release $REL_TAG 没有可下载的 Forgejo APK，管理器改用最新测试版，内核按该测试版构建提交对齐"
   MANAGER_SOURCE=ci
   CHANNEL_KIND=latest
   PIN_MODE=head
-  SKIP_KERNEL_PIN=1
   echo "CHANNEL_KIND=latest" >> "$GITHUB_ENV"
 fi
 
@@ -284,15 +284,6 @@ if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${PIN_MODE:-pin}" = "head" ]; then
         CNB_SHA=$(printf '%s' "$CNB_BODY" | sed -n 's/^- Commit: `\([0-9a-fA-F]\{7,40\}\)`.*/\1/p' | head -n 1)
         CNB_BRANCH=$(printf '%s' "$CNB_BODY" | sed -n 's/^- Branch: `\([^`]*\)`.*/\1/p' | head -n 1)
         if [[ "${MANAGER_VERSION:-}" =~ ^[0-9]+$ ]]; then
-          if [ "${SKIP_KERNEL_PIN:-0}" = "1" ]; then
-            echo "正式版无 APK：管理器 $MANAGER_VERSION 取自最新测试版，内核不锁定提交，AK3 版本对齐 $MANAGER_VERSION"
-            echo "MANAGER_VERSION=$MANAGER_VERSION" >> "$GITHUB_ENV"
-            {
-              echo "managerVer=$MANAGER_VERSION"
-              echo "ksuCommit="
-            } >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
           if [ -n "$CNB_BRANCH" ] && [ "$CNB_BRANCH" != "$EXPECTED_BRANCH" ]; then
             echo "::warning title=SukiSU-Nova 最新通道::cnb 测试包的构建分支是 $CNB_BRANCH（非 $EXPECTED_BRANCH），内核仍按该提交对齐"
           fi
@@ -362,16 +353,6 @@ if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${PIN_MODE:-pin}" = "head" ]; then
     echo "::error::无法从上游 Manager APK 文件名解析版本（$(basename "$APK_FILE")）"
     echo "ksuCommit=" >> $GITHUB_OUTPUT
     exit 1
-  fi
-
-  if [ "${SKIP_KERNEL_PIN:-0}" = "1" ]; then
-    echo "正式版无 APK：管理器 $MANAGER_VERSION 取自最新测试版，内核不锁定提交，AK3 版本对齐 $MANAGER_VERSION"
-    echo "MANAGER_VERSION=$MANAGER_VERSION" >> "$GITHUB_ENV"
-    {
-      echo "managerVer=$MANAGER_VERSION"
-      echo "ksuCommit="
-    } >> "$GITHUB_OUTPUT"
-    exit 0
   fi
 
   RUN_JSON=$(curl -s --fail --max-time 30 "$API_BASE/actions/runs/$ART_RUN" 2>/dev/null || true)

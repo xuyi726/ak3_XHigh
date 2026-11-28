@@ -68,15 +68,17 @@ sukisu_nova_kernel_compat() {
   compat="$KSU_DIR/kernel/kbuild-config/compat.mk"
   cflags="$KSU_DIR/kernel/kbuild-config/cflags.mk"
 
+  # 不能直接改上游那行 ifeq：grep 模式里带 '(' 会让 make 把括号算进
+  # $(shell ...) 的嵌套，整份 compat.mk 报「条件语法无效」。改为在文件末尾
+  # 用 filter-out 把已加的 -D 滤掉（括号成对，不经过 make 的 shell 解析）。
   if [ -f "$compat" ] && ! grep -q 'avc_has_perm(struct selinux_state' \
        "$ksrc/security/selinux/include/avc.h" \
-     && grep -q 'grep -q "struct selinux_state " $(srctree)/security/selinux/include/security.h' "$compat"; then
-    sed -i 's|grep -q "struct selinux_state " $(srctree)/security/selinux/include/security.h|grep -q "avc_has_perm(struct selinux_state" $(srctree)/security/selinux/include/avc.h|' "$compat"
-    if grep -q 'avc_has_perm(struct selinux_state" $(srctree)/security/selinux/include/avc.h' "$compat"; then
-      echo "KernelSU compat: selinux_state 探针已改为按 avc_has_perm 签名判定"
-    else
-      echo "::warning title=KernelSU compat::selinux_state 探针改写未生效，core/init.o 可能因 avc_has_perm 参数不匹配编译失败"
-    fi
+     && ! grep -q 'filter-out -DKSU_COMPAT_HAS_SELINUX_STATE' "$compat"; then
+    printf '%s\n' \
+      '# 目标树 security.h 仍有 struct selinux_state，但 avc_has_perm() 已无该参数；' \
+      '# 滤掉上游按结构体存在与否加的 -D，避免多传 &selinux_state。' \
+      'CFLAGS_core/init.o := $(filter-out -DKSU_COMPAT_HAS_SELINUX_STATE,$(CFLAGS_core/init.o))' >> "$compat"
+    echo "KernelSU compat: 已滤掉 KSU_COMPAT_HAS_SELINUX_STATE（目标树 avc_has_perm 无 state 参数）"
   fi
 
   if [ -f "$cflags" ] && [ -d "$ksrc/scripts/gendwarfksyms" ] \
