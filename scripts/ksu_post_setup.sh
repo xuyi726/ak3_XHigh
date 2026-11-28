@@ -38,6 +38,52 @@ apply_sukisu_nova() {
     local rel="${kbuild#${KSU_DIR}/}"
     git -C "$KSU_DIR" update-index --skip-worktree "$rel"
   fi
+  sukisu_nova_kernel_compat
+}
+
+# 目标内核树定位：fastbuild 里是 kernel_workspace/common，
+# build.yml 的「添加 KernelSU」步骤直接在内核根目录执行。
+find_kernel_src() {
+  local cand
+  for cand in "${KERNEL_SRC:-}" "$(dirname "$KSU_DIR")/common" common ../common .; do
+    if [ -n "$cand" ] && [ -f "$cand/security/selinux/include/avc.h" ]; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+# SukiSU-Nova 内核侧编译兼容修补（源头在上游的探针与编译标志，构建前就地校正）：
+#  1) 6.6.118 GKI 的 security.h 仍声明 struct selinux_state，但 avc_has_perm()
+#     已经去掉该参数；上游探针只看结构体在不在，于是宏把 &selinux_state 也传进去，
+#     core/init.o 报 too many arguments。改为按 avc.h 的函数签名判定。
+#  2) 6.12 用 gendwarfksyms 算符号版本，需要 DWARF；上游 cflags.mk 为压体积
+#     默认 -g0，init.o 没有调试信息（dwarf_get_units failed），这里补一条 -g
+#     （clang 后者覆盖前者，且只加在这一个 unity 对象上）。
+sukisu_nova_kernel_compat() {
+  local ksrc compat cflags
+  ksrc=$(find_kernel_src || true)
+  [ -n "$ksrc" ] || { echo "KernelSU compat: 未找到目标内核树，跳过编译兼容修补"; return 0; }
+  compat="$KSU_DIR/kernel/kbuild-config/compat.mk"
+  cflags="$KSU_DIR/kernel/kbuild-config/cflags.mk"
+
+  if [ -f "$compat" ] && ! grep -q 'avc_has_perm(struct selinux_state' \
+       "$ksrc/security/selinux/include/avc.h" \
+     && grep -q 'grep -q "struct selinux_state " $(srctree)/security/selinux/include/security.h' "$compat"; then
+    sed -i 's|grep -q "struct selinux_state " $(srctree)/security/selinux/include/security.h|grep -q "avc_has_perm(struct selinux_state" $(srctree)/security/selinux/include/avc.h|' "$compat"
+    if grep -q 'avc_has_perm(struct selinux_state" $(srctree)/security/selinux/include/avc.h' "$compat"; then
+      echo "KernelSU compat: selinux_state 探针已改为按 avc_has_perm 签名判定"
+    else
+      echo "::warning title=KernelSU compat::selinux_state 探针改写未生效，core/init.o 可能因 avc_has_perm 参数不匹配编译失败"
+    fi
+  fi
+
+  if [ -f "$cflags" ] && [ -d "$ksrc/scripts/gendwarfksyms" ] \
+     && ! grep -qx 'CFLAGS_core/init.o += -g' "$cflags"; then
+    printf '%s\n' '# gendwarfksyms 需要 DWARF，覆盖上面的 -g0' 'CFLAGS_core/init.o += -g' >> "$cflags"
+    echo "KernelSU compat: 目标内核用 gendwarfksyms，已为 core/init.o 补 -g"
+  fi
 }
 
 apply_finasu() {
