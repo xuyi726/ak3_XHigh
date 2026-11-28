@@ -2,10 +2,10 @@
 # SukiSU-Nova 内核源码 API 兼容补丁（SukiSU-Nova builtin / main 分支均适用）
 #
 # 背景：
-#   1) builtin 分支 kernel/hook/lsm_hook.c 仍以旧签名
-#      security_add_hooks(hooks, count, "ksu") 注册 LSM 钩子，
-#      6.8+ 内核要求 (hooks, count, const struct lsm_id *)，
-#      GKI 编译报 -Wincompatible-pointer-types（-Werror）；
+#   1) （已作废，2026-11-28 上游移除了 security_add_hooks 注册）旧版 builtin 的
+#      kernel/hook/lsm_hook.c 以 security_add_hooks(hooks, count, "ksu") 注册，
+#      6.8+ 要求 const struct lsm_id *；上游改为 hook/lsm/* 纯函数指针劫持后
+#      不再需要该补丁，补丁文件已删除。
 #   2) <kpm>/super_access.c 引用 netlink_kernel_cfg.cb_mutex，
 #      该成员在 Linux 6.11 被上游移除，KPM 开启时 6.11+ 内核编译失败
 #      （上游 2026-10-19 重构后该文件由 kernel/kpm/ 迁至
@@ -40,19 +40,11 @@ fail() {
 COMPAT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 LSM_FILE="$KSU_DIR/kernel/hook/lsm_hook.c"
-if [ -f "$LSM_FILE" ] && grep -q 'security_add_hooks(ksu_hooks, ARRAY_SIZE(ksu_hooks), "ksu");' "$LSM_FILE"; then
-  if grep -q 'ksu_lsm_id' "$LSM_FILE"; then
-    echo "lsm_hook.c 已包含 lsm_id 兼容代码，跳过"
-  else
-    echo "应用 lsm_id 兼容补丁 (6.8+ security_add_hooks 新签名)..."
-    patch -p1 --forward -d "$KSU_DIR" < "$COMPAT_DIR/sukisu-nova-lsm-id-6.8.patch" \
-      || fail "lsm_id 兼容补丁应用失败（SukiSU-Nova 上游代码可能已变化）"
-    grep -q 'struct lsm_id ksu_lsm_id' "$LSM_FILE" \
-      || fail "lsm_id 兼容补丁应用后校验失败"
-    echo "lsm_hook.c: 6.8+ 已切换为 struct lsm_id 注册"
-  fi
-else
-  echo "lsm_hook.c 不存在或无需 lsm_id 兼容补丁，跳过"
+# 2026-11-28 起上游把 LSM 注册重构成 kernel/hook/lsm/{list,static,manual,ultralegacy}.c
+# 的纯函数指针劫持，不再调用 security_add_hooks()，6.8+ 的 lsm_id 兼容补丁随之作废
+# （补丁文件已删除）。仅当仍命中旧版 lsm_hook.c（老上游）时提示，不再打补丁。
+if [ -f "$LSM_FILE" ]; then
+  echo "::warning title=SukiSU-Nova 兼容::检测到旧版 kernel/hook/lsm_hook.c，lsm_id 补丁已随上游重构移除，请确认 6.8+ 注册方式"
 fi
 
 # ---- cb_mutex（6.11+ 移除 netlink_kernel_cfg.cb_mutex）----
@@ -228,7 +220,11 @@ if [ -f "$LSM_FILE" ] && grep -q 'handle_zygote_setresuid' "$LSM_FILE"; then
     echo "seccomp 过滤模式已启用：管理器首页 Seccomp 状态将显示\"过滤模式\""
   fi
 else
-  echo "lsm_hook.c 无 builtin setresuid 路径（main 分支已内置过滤模式），跳过 seccomp 过滤模式补丁"
+  if [ -f "$KSU_DIR/kernel/hook/setuid_hook.c" ]; then
+    echo "::warning title=SukiSU-Nova 兼容::上游已把 setresuid 钩子迁到 kernel/hook/setuid_hook.c，seccomp 过滤模式补丁尚未适配，本次保持上游默认（管理器 seccomp 显示未启用）"
+  else
+    echo "lsm_hook.c 无 builtin setresuid 路径（main 分支已内置过滤模式），跳过 seccomp 过滤模式补丁"
+  fi
 fi
 
 # ---- 6.12+ LSM 静态调用槽位（builtin 分支）----

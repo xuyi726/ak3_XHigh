@@ -755,23 +755,20 @@ jobs:
       # 检出内核 UAPI 落后于管理器，首页报"需要更新内核"
       # （Natives.kt: managerUAPIVersion > kernelUAPIVersion）。
       # 此步骤动态同步：读取官方 main 的 uapi/supercall.h，把缺失常量/结构
-      # 按 main 原文移植进 builtin 检出并抬升 UAPI 号，UAPI >= 6 时附带
-      # 注入 LOOKUP_SYMBOLS 处理器 + symbol_resolver 内核侧能力；
-      # 上游 builtin 自行同步后自动跳过，详见 scripts/ksu_uapi_sync/sync_uapi.sh
+      # 按 main 原文移植进 builtin 检出并抬升 UAPI 号；LOOKUP_SYMBOLS 处理器与
+      # symbol_resolver 自 2026-11-28 起由上游 builtin 自带，不再注入；
+      # UAPI 已齐平时自动跳过，详见 scripts/ksu_uapi_sync/sync_uapi.sh
       - name: 同步 SukiSU-Nova 内核 UAPI 版本（对齐官方管理器）
         if: inputs.ksu_variant == 'SukiSU-Nova'
         working-directory: ${{ env.KERNEL_ROOT }}
         run: bash "$GITHUB_WORKSPACE/scripts/ksu_uapi_sync/sync_uapi.sh" KernelSU
 
-      # SukiSU-Nova builtin 分支的 hook/lsm_hook.c 仍以旧签名调用
-      # security_add_hooks(hooks, count, "ksu")，6.8+ 内核要求 const struct lsm_id *，
-      # GKI 编译直接失败；kpm super_access.c 引用的
-      # netlink_kernel_cfg.cb_mutex 在 Linux 6.11 被移除，KPM 开启时同样失败
-      # （该文件已被上游迁至 kernel/extension/kpm/，补丁按实际路径定位）。
-      # lsm_id 仍走补丁；cb_mutex 改为按条件编译深度检测，只锚那一行注入
-      # LINUX_VERSION_CODE 守卫，6.10 及以下内核行为不变；上游已自行用
-      # #ifdef KSU_NETLINK_CFG_HAS_CB_MUTEX 守卫时按内容检测自动跳过。
-      - name: 应用 SukiSU-Nova 内核 API 兼容补丁 (6.8+ lsm_id / 6.11+ netlink cb_mutex)
+      # 上游 2026-11-28 把 LSM 注册重构成 kernel/hook/lsm/*.c 的纯函数指针劫持，
+      # 不再调用 security_add_hooks()，6.8+ 的 lsm_id 补丁已作废并删除；
+      # 仍保留：kpm super_access.c 的 netlink_kernel_cfg.cb_mutex（6.11 移除）
+      # 按条件编译深度检测注入；seccomp 过滤模式在旧版 lsm_hook.c 上生效，
+      # 上游重构后脚本只告警跳过（见 apply.sh）。
+      - name: 应用 SukiSU-Nova 内核 API 兼容补丁 (6.11+ netlink cb_mutex)
         if: inputs.ksu_variant == 'SukiSU-Nova'
         working-directory: ${{ env.KERNEL_ROOT }}
         run: bash "$GITHUB_WORKSPACE/scripts/sukisu_nova_compat/apply.sh" KernelSU
