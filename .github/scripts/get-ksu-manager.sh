@@ -95,6 +95,27 @@ fi
 
 mkdir -p manager-artifacts
 
+# SukiSU-Nova 的新正式版只在 Forgejo 留发布说明，APK 改发 CNB；旧 CNB 仓库
+# 又可能不可公开读取。没有附件时仍必须锁定该正式标签的内核版本，不能退回
+# 旧的有附件 Release，也不能拿 manager-ci 的新版管理器凑数。
+if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${MANAGER_SOURCE:-ci}" = "release" ] \
+  && [ "${PIN_MODE:-pin}" != "head" ] && [ -z "${REL_APK_URL:-}" ]; then
+  REL_KSU_VERSION=$(ksu_version_of "$REL_COMMIT")
+  if ! [[ "$REL_KSU_VERSION" =~ ^[0-9]+$ ]]; then
+    echo "::error::无法计算正式版 $REL_TAG (${REL_COMMIT:0:8}) 的 KSU 版本"
+    echo "ksuCommit=" >> "$GITHUB_OUTPUT"
+    exit 1
+  fi
+  echo "::notice title=正式版无管理器附件::Release $REL_TAG 未提供可下载的 Forgejo APK；内核锁定版本 $REL_KSU_VERSION（${REL_COMMIT:0:8}），本次不上传管理器"
+  echo "MANAGER_VERSION=$REL_KSU_VERSION" >> "$GITHUB_ENV"
+  {
+    echo "managerVer=$REL_KSU_VERSION"
+    echo "ksuCommit=$REL_COMMIT"
+    echo "channelTag=$REL_TAG"
+  } >> "$GITHUB_OUTPUT"
+  exit 0
+fi
+
 # ==================== A. 正式通道：官方 Release 管理器 ====================
 if [ "${MANAGER_SOURCE:-ci}" = "release" ] && [ -n "${REL_APK_URL:-}" ]; then
   echo "正式通道：下载 Release $REL_TAG 的管理器（$REL_APK_NAME）..."

@@ -320,12 +320,15 @@ jobs:
 
           # 选择规则：
           #   1) 跳过草稿与滚动发布标签（manager-ci / nightly / latest 等，其内容始终是最新 CI 产物）
-          #   2) 只保留带 APK 资产的 Release（排除 debug / spoofed 包）
+          #   2) APK 排除 debug / spoofed；SukiSU-Nova 的正式版可能只给 CNB 链接，
+          #      没有 Forgejo 附件也必须保留，否则会把旧的有附件 Release 当成最新正式版
           #   3) 只接受正式版（prerelease=false）：rc / beta 等预发布属于"最新"范畴，正式通道不取
           #   4) ABI 偏好：BakaSU 取 arm64-v8a，其余优先 universal
           PICK=""
           if [ -n "$REL_JSON" ]; then
-            PICK=$(printf '%s' "$REL_JSON" | jq -r --arg pref "$PREF" '
+            ALLOW_EMPTY_APK=false
+            [ "${{ inputs.kernelsu_variant }}" = "SukiSU-Nova" ] && ALLOW_EMPTY_APK=true
+            PICK=$(printf '%s' "$REL_JSON" | jq -r --arg pref "$PREF" --argjson allow_empty "$ALLOW_EMPTY_APK" '
               [ .[] | select(.draft == false) ]
               | map(. + { _ts: (.published_at // .created_at // "") })
               | sort_by(._ts) | reverse
@@ -342,11 +345,11 @@ jobs:
                     elif (.name | test("(?i)arm64")) then 2
                     else 3 end))
                 })
-              | map(select((._rolling | not) and ((._apks | length) > 0)))
+              | map(select((._rolling | not) and (((._apks | length) > 0) or $allow_empty)))
               | map(select(.prerelease | not))
               | .[0] as $p
               | if $p then
-                  [ $p.tag_name, ( $p.prerelease | tostring ), $p._apks[0].name, $p._apks[0].browser_download_url ] | @tsv
+                  [ $p.tag_name, ( $p.prerelease | tostring ), ($p._apks[0].name // ""), ($p._apks[0].browser_download_url // "") ] | @tsv
                 else empty end
             ')
           fi
@@ -383,7 +386,7 @@ jobs:
           if [ "$REL_PRE" = "true" ]; then
             echo "::notice::上游无正式版，选用最新预发布版 $REL_TAG"
           fi
-          echo "正式通道：Release $REL_TAG (${REL_COMMIT:0:8})，管理器 $REL_APK_NAME"
+          echo "正式通道：Release $REL_TAG (${REL_COMMIT:0:8})，管理器 ${REL_APK_NAME:-无 Forgejo 附件，仅锁定对应内核提交}"
 
       - name: 添加 KernelSU
         id: add_KSU
