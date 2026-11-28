@@ -180,51 +180,49 @@ sukisu_nova_cb_mutex_compat() {
 sukisu_nova_cb_mutex_compat "$KSU_DIR"
 
 # ---- Seccomp 过滤模式（builtin 分支）----
-# 背景：builtin 分支在 app 启动路径（zygote setresuid 钩子）对管理器与授权
-# 应用直接调用 disable_seccomp()，管理器进程自身的 seccomp 过滤器被清除，
-# 管理器首页 "Seccomp 状态" 显示"未启用"。main 分支 / BakaSU 的对应实现是
-# 保留过滤器（"过滤模式"），仅通过 seccomp action cache（GKI 5.10+ backport）
-# 放行 reboot。
-# 处理：改写 lsm_hook.c 的 6 处 disable_seccomp() 调用点为 cache-allow 形式，
-# 分发 infra/seccomp_cache.c/h 并在 ksu.c（上游重构后为 ksu_main.c）聚合编译；>=5.10 保留过滤器，
-# <5.10 维持 disable_seccomp() 原行为（action cache 不存在）。
-# 守卫：仅命中 builtin 的 handle_zygote_setresuid 时执行，main 分支自动跳过；
-# 上游自行修复后幂等跳过。
-if [ -f "$LSM_FILE" ] && grep -q 'handle_zygote_setresuid' "$LSM_FILE"; then
-  if grep -q 'ksu_seccomp_allow_cache' "$LSM_FILE"; then
-    echo "lsm_hook.c 已包含 seccomp 过滤模式逻辑，跳过"
+# 背景：builtin 在 app 启动路径（zygote setresuid 钩子）对管理器与授权应用
+# 直接 disable_seccomp()，管理器进程的 seccomp 过滤器被清除，首页显示"未启用"
+# （kernel/INTERNAL.md 也写明 builtin 不做 cache）。main/BakaSU 是保留过滤器、
+# 只通过 seccomp action cache（GKI 5.10+ backport）放行 reboot。
+# 处理：
+#   - 2026-11-28 之后上游在 kernel/hook/setuid_hook.c（zygote 两个函数 + 非 SUSFS
+#     的 kill_seccomp 出口，共 5 处）；旧布局在 kernel/hook/lsm_hook.c（6 处）。
+#   - 改写为 ">=5.10 保留过滤器并放行 reboot / <5.10 维持 disable_seccomp()"，
+#     并把 infra/seccomp_cache.c/h 分发进内核、在 unity.h（新）或 ksu.c（旧）聚合编译。
+#   - 上游文件结构再变时脚本返回 3，这里只告警跳过，不中断构建。
+SECCOMP_FILE=""
+for cand in kernel/hook/setuid_hook.c kernel/hook/lsm_hook.c; do
+  if [ -f "$KSU_DIR/$cand" ]; then SECCOMP_FILE="$KSU_DIR/$cand"; break; fi
+done
+if [ -n "$SECCOMP_FILE" ]; then
+  if grep -q 'ksu_seccomp_allow_cache' "$SECCOMP_FILE"; then
+    echo "$(basename "$SECCOMP_FILE") 已包含 seccomp 过滤模式逻辑，跳过"
   else
-    echo "应用 seccomp 过滤模式补丁 (对齐 main 分支/BakaSU：管理器与授权应用保留 seccomp 过滤器)..."
+    echo "应用 seccomp 过滤模式补丁 ($(basename "$SECCOMP_FILE"))..."
     [ -d "$KSU_DIR/kernel/infra" ] || fail "未找到 $KSU_DIR/kernel/infra 目录，SukiSU-Nova builtin 结构可能已变化"
-    cp "$COMPAT_DIR/seccomp_cache.h" "$KSU_DIR/kernel/infra/seccomp_cache.h" \
-      || fail "seccomp_cache.h 分发失败"
-    cp "$COMPAT_DIR/seccomp_cache.c" "$KSU_DIR/kernel/infra/seccomp_cache.c" \
-      || fail "seccomp_cache.c 分发失败"
-    python3 "$COMPAT_DIR/seccomp_filter_mode.py" "$KSU_DIR" \
-      || fail "seccomp 过滤模式补丁应用失败（SukiSU-Nova builtin 上游代码可能已变化）"
-    grep -q 'ksu_seccomp_allow_cache' "$LSM_FILE" \
-      || fail "seccomp 过滤模式补丁应用后校验失败 (lsm_hook.c)"
-    # 聚合编译文件随上游重构更名（kernel/ksu.c -> kernel/ksu_main.c），按实际路径校验
-    KSU_AGG=""
-    for cand in kernel/ksu.c kernel/ksu_main.c; do
-      if [ -f "$KSU_DIR/$cand" ]; then
-        KSU_AGG="$KSU_DIR/$cand"
-        break
-      fi
-    done
-    if [ -z "$KSU_AGG" ] || ! grep -q '#include "infra/seccomp_cache.c"' "$KSU_AGG"; then
-      fail "seccomp 过滤模式补丁应用后校验失败 (聚合编译文件 ksu.c/ksu_main.c)"
+    cp "$COMPAT_DIR/seccomp_cache.h" "$KSU_DIR/kernel/infra/seccomp_cache.h"       || fail "seccomp_cache.h 分发失败"
+    cp "$COMPAT_DIR/seccomp_cache.c" "$KSU_DIR/kernel/infra/seccomp_cache.c"       || fail "seccomp_cache.c 分发失败"
+    SECCOMP_RC=0
+    python3 "$COMPAT_DIR/seccomp_filter_mode.py" "$KSU_DIR" || SECCOMP_RC=$?
+    if [ "$SECCOMP_RC" = 3 ]; then
+      echo "::warning title=SukiSU-Nova 兼容::seccomp 过滤模式补丁未适配当前上游结构，本次保持上游默认"
+    elif [ "$SECCOMP_RC" != 0 ]; then
+      fail "seccomp 过滤模式补丁应用失败（退出码 $SECCOMP_RC）"
+    else
+      grep -q 'ksu_seccomp_allow_cache' "$SECCOMP_FILE"         || fail "seccomp 过滤模式补丁应用后校验失败 ($(basename "$SECCOMP_FILE"))"
+      SECCOMP_AGG=""
+      for cand in kernel/core/unity.h kernel/ksu.c kernel/ksu_main.c; do
+        if [ -f "$KSU_DIR/$cand" ]; then SECCOMP_AGG="$KSU_DIR/$cand"; break; fi
+      done
+      [ -n "$SECCOMP_AGG" ] && grep -q '#include "infra/seccomp_cache.c"' "$SECCOMP_AGG" \
+        || fail "seccomp 过滤模式补丁应用后校验失败（聚合编译入口）"
+      grep -q '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)' "$KSU_DIR/kernel/infra/seccomp_cache.c" \
+        || fail "seccomp_cache.c 版本守卫校验失败"
+      echo "seccomp 过滤模式已启用：管理器首页 Seccomp 状态将显示\"过滤模式\""
     fi
-    grep -q '#if LINUX_VERSION_CODE >= KERNEL_VERSION(5, 10, 0)' "$KSU_DIR/kernel/infra/seccomp_cache.c" \
-      || fail "seccomp_cache.c 版本守卫校验失败"
-    echo "seccomp 过滤模式已启用：管理器首页 Seccomp 状态将显示\"过滤模式\""
   fi
 else
-  if [ -f "$KSU_DIR/kernel/hook/setuid_hook.c" ]; then
-    echo "::warning title=SukiSU-Nova 兼容::上游已把 setresuid 钩子迁到 kernel/hook/setuid_hook.c，seccomp 过滤模式补丁尚未适配，本次保持上游默认（管理器 seccomp 显示未启用）"
-  else
-    echo "lsm_hook.c 无 builtin setresuid 路径（main 分支已内置过滤模式），跳过 seccomp 过滤模式补丁"
-  fi
+  echo "无 setuid 钩子文件（main 分支已内置过滤模式），跳过 seccomp 过滤模式补丁"
 fi
 
 # ---- 6.12+ LSM 静态调用槽位（builtin 分支）----
