@@ -71,6 +71,16 @@ on:
         required: true
         type: boolean
         default: 'false'
+      xiaomi_backport:
+        description: '启用 小米系回移补丁(红米请勿启用 小米必须启用)'
+        required: true
+        type: boolean
+        default: 'true'
+      builtin_dtb:
+        description: '启用 内置dtb(小米系必须启用 红米系请勿启用)'
+        required: true
+        type: boolean
+        default: 'true'
       ccache_update:
         description: '更新ccache缓存(将本次编译生成的ccache缓存覆盖至仓库缓存，在更改编译配置、源码或需要刷新缓存时开启)'
         required: true
@@ -91,11 +101,6 @@ on:
         required: false
         type: string
         default: ''
-      xiaomi_backport:
-        description: '启用 小米系回移补丁(红米请勿启用 小米必须启用)'
-        required: true
-        type: boolean
-        default: 'true'
 
 jobs:
   get-ksu-manager:
@@ -872,6 +877,7 @@ jobs:
           ramdisk_compression=auto
           patch_vbmeta_flag=auto
           no_magisk_check=1
+          ENABLE_BUILTIN_DTB=@BUILTIN_DTB_FLAG@
 
           # import functions/variables and setup patching - see for reference (DO NOT REMOVE)
           . tools/ak3-core.sh
@@ -885,6 +891,43 @@ jobs:
 
           # boot install
           split_boot
+          if [ "$ENABLE_BUILTIN_DTB" = "1" ]; then
+              # 内置 DTB：丢弃原 boot 的附加 DTB，改用新内核内置 DTB（小米15 等带 kernel_dtb 的机型必须）
+              if [ -f "$SPLITIMG/kernel_dtb" ]; then
+                  rm -f "$SPLITIMG/kernel_dtb"
+                  ui_print "内置DTB: 已丢弃原内核附加 DTB"
+              fi
+              # 清掉 cmdline 里残留的 memcomp.*（新内核不含 memcomp，旧参数会让厂商初始化卡住）
+              if [ -f "$SPLITIMG/header" ]; then
+                  awk '
+                    /^cmdline=/ {
+                      args = substr($0, 9)
+                      $0 = "cmdline="
+                      while (match(args, /^[[:space:]]*([^[:space:]"]|"[^"]*")+/)) {
+                        token = substr(args, 1, RLENGTH)
+                        args = substr(args, RLENGTH + 1)
+                        option = token
+                        sub(/^[[:space:]]*"?/, "", option)
+                        if (option ~ /^memcomp\.(compressor|umms|extm|umms[-_]stats)=/) continue
+                        $0 = $0 token
+                        if (option == "--") break
+                      }
+                      $0 = $0 args
+                    }
+                    { print }
+                  ' "$SPLITIMG/header" > "$SPLITIMG/header.new" || ui_print "内置DTB: cmdline 读取失败，跳过"
+                  if [ -s "$SPLITIMG/header.new" ]; then
+                      mv -f "$SPLITIMG/header.new" "$SPLITIMG/header"
+                      ui_print "内置DTB: 已清理 cmdline 的 memcomp.* 参数"
+                  fi
+              fi
+              # 版本检查：与包内 6.6.118 不一致时只提示，不中止
+              DTB_KVER="$(cat /proc/version | awk -F '-' '{print $1}' | awk '{print $3}')"
+              case "$DTB_KVER" in
+                  6.6*) ui_print "内置DTB: 当前内核 $DTB_KVER，兼容" ;;
+                  *)    ui_print "内置DTB: 当前内核 $DTB_KVER 与包内 6.6.118 不一致，仍继续刷入" ;;
+              esac
+          fi
           if [ -s "$SPLITIMG/ramdisk.cpio" ]; then
               unpack_ramdisk
               write_boot
@@ -919,6 +962,13 @@ jobs:
               ui_print "KP-N module Not Found, skipping KP-N module installation..."
           fi
           EOF
+          if [[ "${{ inputs.builtin_dtb }}" == "true" ]]; then
+            sed -i 's|^ENABLE_BUILTIN_DTB=.*|ENABLE_BUILTIN_DTB=1|' anykernel.sh
+          else
+            sed -i 's|^ENABLE_BUILTIN_DTB=.*|ENABLE_BUILTIN_DTB=0|' anykernel.sh
+          fi
+          grep -q '^ENABLE_BUILTIN_DTB=' anykernel.sh \
+            || { echo "::error::anykernel.sh 内置DTB 开关写入失败"; exit 1; }
           grep -q 'ui_print "内核构建者:coolapk@xuyi"' anykernel.sh \
             || { echo "::error::anykernel.sh 构建者信息写入失败"; exit 1; }
           cp ../common/out/arch/arm64/boot/Image ./Image
@@ -951,6 +1001,11 @@ jobs:
           echo "IPset: ${{ github.event.inputs.better_net }}" >> ./ak3.log
           echo "BBR&Brutal: ${{ github.event.inputs.bbr_enable }}" >> ./ak3.log
           echo "BBG: ${{ github.event.inputs.baseband_guard }}" >> ./ak3.log
+          if [[ "${{ inputs.builtin_dtb }}" == "true" ]]; then
+            echo "Builtin DTB: enabled (drop stock kernel_dtb + memcomp cmdline)" >> ./ak3.log
+          else
+            echo "Builtin DTB: disabled" >> ./ak3.log
+          fi
           if [[ "${{ inputs.xiaomi_backport }}" == "true" ]]; then
             echo "Xiaomi backports: erofs-fsoffset + f2fs-fault_report" >> ./ak3.log
           else
