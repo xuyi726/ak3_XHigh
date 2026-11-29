@@ -116,10 +116,11 @@ jobs:
     with:
       kernelsu_variant: ${{ inputs.ksu_type == 'finasu' && 'FinaSU' || inputs.ksu_type == 'bakasu' && 'BakaSU' || 'SukiSU-Nova' }}
       build_channel: ${{ inputs.build_channel }}
-      # 本工作流选项集与通用内核/6.12 快速构建都不同，构建总结按 mi15 档案渲染（只列真实选项 + 回移补丁开关行）；
+      # 本工作流选项集与通用内核/6.12 快速构建都不同，构建总结按 mi15 档案渲染（只列真实选项 + 回移补丁/内置 DTB 开关行）；
       # 已裁剪 lz4/lz4kd/adios/rekernel/droidspaces，对应 use_* 不传，沿用 get-manager 默认关闭
       summary_profile: mi15
       xiaomi_backport: ${{ inputs.xiaomi_backport }}
+      builtin_dtb: ${{ inputs.builtin_dtb }}
       cancel_susfs: ${{ !inputs.susfs_enable }}
       use_bbg: ${{ inputs.baseband_guard }}
       use_net_enhance: ${{ inputs.better_net }}

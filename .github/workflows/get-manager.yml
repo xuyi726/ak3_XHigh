@@ -63,6 +63,11 @@ on:
         required: false
         type: boolean
         default: true
+      builtin_dtb:
+        description: "内置 DTB 开关（仅用于构建总结展示；小米系刷入时丢弃原 kernel_dtb 并清理 memcomp）"
+        required: false
+        type: boolean
+        default: true
       use_lz4:
         required: false
         type: boolean
@@ -515,6 +520,11 @@ jobs:
           else
             XM_ROW="➖ 关闭"
           fi
+          if [ "${{ inputs.builtin_dtb }}" = "true" ]; then
+            DTB_ROW="✅ 启用（丢弃原 kernel_dtb + 清理 memcomp 参数）"
+          else
+            DTB_ROW="➖ 关闭"
+          fi
           if { [ "$PROFILE" = "fastbuild" ] || [ "$PROFILE" = "mi15" ]; } && [ "$VARIANT" != "SukiSU-Nova" ]; then
             case "$KPM_ROW" in
               *关闭*) : ;;
@@ -548,6 +558,7 @@ jobs:
               echo "| 自定义构建时间 | $FB_TIME_ROW |"
             elif [ "$PROFILE" = "mi15" ]; then
               echo "| 小米系回移补丁 | $XM_ROW |"
+              echo "| 内置 DTB | $DTB_ROW |"
               echo "| SUSFS | $SUS_ROW |"
               echo "| KPM | $KPM_ROW |"
               echo "| BBR 算法 | $BBR_ROW |"
