@@ -1061,6 +1061,50 @@ ksu_shell_su_adb_only_compat() {
 }
 ksu_shell_su_adb_only_compat
 
+# ---- BakaSU supercall.c 的 SUSFS 分支缺右大括号（上游 833da0f 回归）----
+# 上游 BakaSU 在管理器构建提交 833da0f 的 kernel/supercall/supercall.c 里写成：
+#   #ifdef CONFIG_KSU_SUSFS
+#       if (magic2 == SUSFS_MAGIC && ...) {
+#           return ksu_handle_susfs_cmd(cmd, arg);
+#   #endif            <-- 缺一个 }
+# CONFIG_KSU_SUSFS=y 时函数体不闭合，clang 报 function definition is not allowed
+# here（后续函数全被算进前一个函数体）。上游 main 已修正，这里只按残缺形态补
+# 一个右大括号：已有 } 时不动，幂等，上游修好后自动跳过。
+ksu_reboot_susfs_brace_compat() {
+  local f fixed=0
+  for f in "$KERNEL_ROOT/KernelSU/kernel/supercall/supercall.c" \
+           "$KERNEL_ROOT/common/drivers/kernelsu/supercall/supercall.c"; do
+    [ -f "$f" ] || continue
+    if ! grep -qF 'return ksu_handle_susfs_cmd(cmd, arg);' "$f"; then
+      continue
+    fi
+    if python3 - "$f" <<'PYEOF'
+import re
+import sys
+
+path = sys.argv[1]
+with open(path, encoding='utf-8', errors='surrogateescape') as fh:
+    text = fh.read()
+
+pattern = re.compile(r'(return ksu_handle_susfs_cmd\(cmd, arg\);\n)([ \t]*#endif)')
+if not pattern.search(text):
+    sys.exit(1)
+text = pattern.sub('\\1    }\n\\2', text, count=1)
+with open(path, 'w', encoding='utf-8', errors='surrogateescape') as fh:
+    fh.write(text)
+PYEOF
+    then
+      fixed=1
+      grep -qF 'return ksu_handle_susfs_cmd(cmd, arg);' "$f" || exit 1
+      echo "$(basename "$f"): SUSFS reboot 分支补回缺失的右大括号（上游 833da0f 回归）"
+    fi
+  done
+  if [ "$fixed" = 0 ]; then
+    echo "KSU supercall.c SUSFS 分支：无残缺形态，跳过"
+  fi
+}
+ksu_reboot_susfs_brace_compat
+
 # ---- 兜底诊断：KernelSU 树的条件编译平衡 ----
 # 上面那个坑的报错形态极难认：真因（少一个 #endif）在 A 文件，clang 的报错却
 # 全落在同一个编译单元里随后 #include 进来的 B、C 文件上（"function definition
