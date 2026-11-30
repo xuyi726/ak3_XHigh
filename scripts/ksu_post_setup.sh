@@ -101,6 +101,30 @@ apply_finasu() {
   fi
 }
 
+# ---- selinux_hide.c：kallsyms 函数指针在 <6.3 内核上未被使用 ----
+# 上游 4feabb58（2026-11-28，FinaSU/SukiSU 同步）用 find_kernel_symbol_exact 解析
+# cap_capable / audit_log_n_untrustedstring / security_validate_transition，三个
+# 静态函数指针只在 inode_setxattr 钩子（>=6.3）里使用，赋值又在
+# ksu_selinux_hide_enable() 的 #ifndef CONFIG_KSU_SUSFS 分支里 —— 6.3 以下或
+# SUSFS 开启时既不赋值也不使用，clang -Wunused-variable 被 -Werror 提升为编译
+# 错误（android14-6.1.157 + FinaSU + SUSFS 实测）。
+# 处理：给这三个声明加 __maybe_unused（有使用时不产生影响），幂等。
+apply_selinux_hide_unused_fix() {
+  local f="$KSU_DIR/kernel/feature/selinux_hide.c" name changed=0
+  [ -f "$f" ] || return 0
+  # 属性放在声明说明符里（static __maybe_unused int (*fn)(...)），比塞进
+  # 指针声明符内部更稳：任何 GNU C 方言都接受。
+  for name in cap_capable_fn audit_log_n_untrustedstring_fn security_validate_transition_fn; do
+    if grep -qE "^static (int|void) \(\*${name}\)\(" "$f" && ! grep -q "static __maybe_unused .*(\*${name})(" "$f"; then
+      sed -i -E "s/^static (int|void) \(\*${name}\)\(/static __maybe_unused \1 (*${name})(/" "$f" || return 0
+      changed=1
+    fi
+  done
+  if [ "$changed" = 1 ]; then
+    echo "selinux_hide.c: 已为 kallsyms 函数指针加 __maybe_unused（<6.3 或 SUSFS 分支下会触发 -Werror）"
+  fi
+}
+
 case "$MODE" in
   bakasu)   apply_bakasu ;;
   sukisu-nova)   apply_sukisu_nova ;;
@@ -117,3 +141,6 @@ case "$MODE" in
     ;;
   *) echo "未知模式: $MODE" >&2; exit 1 ;;
 esac
+
+apply_selinux_hide_unused_fix
+
