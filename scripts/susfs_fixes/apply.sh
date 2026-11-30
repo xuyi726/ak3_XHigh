@@ -41,6 +41,13 @@ fi
 # 仍能按原名识别该特性。
 normalize_priority_uid_filter_guard() {
   local f
+  # 新版 SukiSU-Nova/BakaSU/FinaSU 已在驱动 Kconfig 原生声明该选项，
+  # 必须保留它的独立开关；只有旧版驱动才需要把守卫上提到 CONFIG_KSU_SUSFS。
+  if grep -RqsE '^[[:space:]]*config[[:space:]]+KSU_SUSFS_PRIORITY_UID_FILTER([[:space:]]|$)' \
+    "$KERNEL_ROOT/KernelSU/kernel/Kconfig"; then
+    echo "驱动已原生支持 PRIORITY_UID_FILTER，保留独立配置"
+    return 0
+  fi
   # 主补丁中的 +#ifdef/+#endif 行（不触碰上下文行，hunk 行数不变，可正常应用）
   [[ -f "$SUSFS_PATCH" ]] \
     && sed -i -E '/^[+ ]*#[[:space:]]*(ifdef|ifndef|endif).*CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER/ s/CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER/CONFIG_KSU_SUSFS/' "$SUSFS_PATCH"
@@ -49,10 +56,10 @@ normalize_priority_uid_filter_guard() {
     [[ -f "$f" ]] || continue
     sed -i -E '/^#[[:space:]]*(ifdef|ifndef|endif).*CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER/ s/CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER/CONFIG_KSU_SUSFS/' "$f"
   done
+  echo "已把 PRIORITY_UID_FILTER 开关归一化为 CONFIG_KSU_SUSFS"
 }
 
 normalize_priority_uid_filter_guard
-echo "已把 PRIORITY_UID_FILTER 开关归一化为 CONFIG_KSU_SUSFS"
 
 # 兼容缺少 VMA padding 接口的 5.10.66～209、5.15.74～144 和 6.1.25～68
 if grep -qF 'VMA_PAD_START(vma)' "$SUSFS_PATCH" \

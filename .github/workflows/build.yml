@@ -1490,8 +1490,13 @@ jobs:
       - name: 配置内核选项
         working-directory: ${{ env.KERNEL_ROOT }}
         run: |
+          # KSU/KPM 依赖 KALLSYMS_ALL；基础 gki_defconfig 未显式开启时补进 fragment。
+          # 注意 kleaf 的 savedefconfig 校验发生在 fragment 应用之前，这一行影响不到它
+          # （该校验由 scripts/kleaf_fixes/disable_check_defconfig.py 关闭）。
+          grep -q '^CONFIG_KALLSYMS_ALL=y$' "$DEFCONFIG" || echo 'CONFIG_KALLSYMS_ALL=y' >> "$DEFCONFIG"
           cat >> "$DEFCONFIG" << 'EOF'
           CONFIG_KSU=y
+          CONFIG_DEBUG_KERNEL=y
           CONFIG_TMPFS_XATTR=y
           CONFIG_TMPFS_POSIX_ACL=y
           EOF
@@ -1510,6 +1515,9 @@ jobs:
                 echo "错误: 已请求启用 KPM，但当前 KernelSU 代码未声明 CONFIG_KPM" >&2
                 exit 1
               fi
+            elif [ "${{ inputs.ksu_variant }}" == "SukiSU-Nova" ]; then
+              # 上游 KPM 已默认启用，选择关闭时必须显式覆盖默认值。
+              echo "# CONFIG_KPM is not set" >> "$DEFCONFIG"
             fi
           elif [ "${{ inputs.ksu_variant }}" == "FinaSU" ]; then
             if [[ "${{ inputs.use_kpm }}" == enabled* ]] || [[ "${{ inputs.use_kpm }}" == patched* ]]; then
@@ -1535,16 +1543,8 @@ jobs:
             fi
           fi
 
-          CURRENT_SUB="${{ inputs.sub_level }}"
-          if [[ ! "$CURRENT_SUB" =~ ^[0-9]+$ ]]; then
-            CURRENT_SUB=99999
-          fi
-          if [[ "${{ inputs.ksu_variant }}" == "BakaSU" && "${{ inputs.android_version }}" == "android13" && "${{ inputs.kernel_version }}" == "5.15" && "$CURRENT_SUB" -ge 74 && "$CURRENT_SUB" -le 137 ]]; then
-            {
-              echo "CONFIG_KALLSYMS=y"
-              echo "CONFIG_KALLSYMS_ALL=y"
-            } >> "$DEFCONFIG"
-            # 修复 5.15.74~5.15.137: kallsyms_on_each_symbol 仅在 LIVEPATCH 下编译，导致 BakaSU 链接失败
+          if [ "${{ inputs.kernel_version }}" == "5.15" ]; then
+            # kallsyms_on_each_symbol 仅在 LIVEPATCH 下编译，导致旧版 5.15 链接失败
             KALLSYMS_C="./common/kernel/kallsyms.c"
             if [ -f "$KALLSYMS_C" ] \
               && grep -qF 'int kallsyms_on_each_symbol' "$KALLSYMS_C" \
@@ -1581,6 +1581,11 @@ jobs:
           else
             sed -i '/^[[:space:]]*"protected_exports_list"[[:space:]]*:[[:space:]]*"android\/abi_gki_protected_exports_aarch64",$/d' ./common/BUILD.bazel
             sed -i '/kmi_symbol_list_strict_mode/d' ./common/BUILD.bazel
+            # kleaf 对 kernel_aarch64 默认 check_defconfig="minimized"（savedefconfig 必须与
+            # gki_defconfig 一致，且在 KSU fragment 应用之前执行）。SukiSU-Nova 的 KPM
+            # select KALLSYMS_ALL，kconfig 据此把它当作默认值，savedefconfig 便省略
+            # CONFIG_KALLSYMS_ALL=y 导致校验失败；与 build.sh 路径一样关闭该校验
+            python3 "$GITHUB_WORKSPACE/scripts/kleaf_fixes/disable_check_defconfig.py" ./common/BUILD.bazel
             rm -rf ./common/android/abi_gki_protected_exports_*
             sed -i "/stable_scmversion_cmd/s/-maybe-dirty//g" ./build/kernel/kleaf/impl/stamp.bzl
           fi
