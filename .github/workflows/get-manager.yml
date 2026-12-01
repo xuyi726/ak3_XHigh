@@ -227,9 +227,6 @@ jobs:
       # 最新：管理器取与默认分支 HEAD 版本一致的最新构建（不限分支），内核锁定该 HEAD；
       #       BakaSU/FinaSU 直接取 build-manager.yml 最新构建，内核锁定该构建提交
       - name: 选择管理器来源（构建通道）
-        env:
-          # secret 与 variable 都认，避免把它误存成「变量」时静默取到空值
-          CNB_TOKEN: ${{ secrets.CNB_TOKEN || vars.CNB_TOKEN }}
         run: |
 
           CHANNEL_RAW="${{ inputs.build_channel }}"
@@ -275,27 +272,26 @@ jobs:
           } >> "$GITHUB_ENV"
 
           if [ "$CHANNEL_KIND" != "release" ]; then
-            # SukiSU-Nova 的测试版管理器有两个来源：cnb.cool 的滚动测试包
-            # （公开可读，令牌可选）与上游 Forgejo Actions 产物（只保留 7 天）。
-            CNB_CODE=000
+            # SukiSU-Nova 的测试版管理器来源：Codeberg 的 manager-ci Release（APK 附件），
+            # 取不到再退回上游 Forgejo Actions 产物（只保留 7 天）。
+            CB_CODE=000
             if [ "${{ inputs.kernelsu_variant }}" = "SukiSU-Nova" ]; then
-              # 滚动测试包是 cnb.cool 上公开仓库（sukisu-nova/Release）manager-ci 分支里的
-              # 文件，匿名可读，不再依赖令牌；这里探一下可达性，结果留给后面的回退判断。
-              CNB_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 \
-                "https://cnb.cool/sukisu-nova/Release/-/git/raw/manager-ci/manifest.json" 2>/dev/null || true)
-              [ -n "$CNB_CODE" ] || CNB_CODE=000
-              if [ "$CNB_CODE" = "200" ]; then
-                echo "cnb 滚动测试包可访问（manager-ci）"
+              # 发行仓库已迁到 codeberg.org/zako_nya/SukiSU；这里探一下可达性，留给后面的回退判断。
+              CB_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 \
+                "https://codeberg.org/api/v1/repos/zako_nya/SukiSU/releases/tags/manager-ci" 2>/dev/null || true)
+              [ -n "$CB_CODE" ] || CB_CODE=000
+              if [ "$CB_CODE" = "200" ]; then
+                echo "Codeberg manager-ci Release 可访问"
               else
-                echo "::warning title=cnb 不可访问::manager-ci/manifest.json 返回 HTTP $CNB_CODE，最新通道只能退回 Forgejo 上未过期的旧产物"
+                echo "::warning title=Codeberg 不可访问::manager-ci Release 返回 HTTP $CB_CODE，最新通道只能退回 Forgejo 上未过期的旧产物"
               fi
             fi
             # 两者都拿不到时退回正式版 Release，避免本次构建没有管理器。
-            if [ "${{ inputs.kernelsu_variant }}" = "SukiSU-Nova" ] && [ "${CNB_CODE:-000}" != "200" ]; then
+            if [ "${{ inputs.kernelsu_variant }}" = "SukiSU-Nova" ] && [ "${CB_CODE:-000}" != "200" ]; then
               ART_COUNT=$(curl -s --fail --max-time 30 "$API_BASE/actions/artifacts?limit=50" 2>/dev/null \
                 | jq "[ .[] | select(.name == \"sukisu-manager\" and (.expired | not)) ] | length" 2>/dev/null || echo 0)
               if [ "${ART_COUNT:-0}" -eq 0 ]; then
-                echo "::warning title=最新通道回退::cnb 与上游 Forgejo 都没有可用的测试版管理器，本次改用正式版 Release"
+                echo "::warning title=最新通道回退::Codeberg 与上游 Forgejo 都没有可用的测试版管理器，本次改用正式版 Release"
                 CHANNEL_KIND="release"; PIN_MODE="pin"
                 echo "CHANNEL_KIND=$CHANNEL_KIND" >> "$GITHUB_ENV"
                 echo "PIN_MODE=$PIN_MODE" >> "$GITHUB_ENV"
@@ -325,7 +321,7 @@ jobs:
 
           # 选择规则：
           #   1) 跳过草稿与滚动发布标签（manager-ci / nightly / latest 等，其内容始终是最新 CI 产物）
-          #   2) APK 排除 debug / spoofed；SukiSU-Nova 的正式版可能只给 CNB 链接，
+          #   2) APK 排除 debug / spoofed；SukiSU-Nova 的发行物在 Codeberg，正式版不带 APK 时走最新通道，
           #      没有 Forgejo 附件也必须保留，否则会把旧的有附件 Release 当成最新正式版
           #   3) 只接受正式版（prerelease=false）：rc / beta 等预发布属于"最新"范畴，正式通道不取
           #   4) ABI 偏好：BakaSU 取 arm64-v8a，其余优先 universal
@@ -360,6 +356,19 @@ jobs:
           fi
 
           if [ -z "$PICK" ]; then
+            # SukiSU-Nova 上游正式版不带 APK、发行物只有 Codeberg 的 manager-ci 滚动 Release，
+            # 直接切到最新通道，由 get-ksu-manager.sh 从 Codeberg 取包并按构建提交锁定内核。
+            if [ "${{ inputs.kernelsu_variant }}" = "SukiSU-Nova" ]; then
+              echo "::notice::SukiSU-Nova 走最新通道（Codeberg manager-ci）"
+              CHANNEL_KIND="latest"
+              PIN_MODE="head"
+              {
+                echo "CHANNEL_KIND=$CHANNEL_KIND"
+                echo "PIN_MODE=$PIN_MODE"
+                echo "MANAGER_SOURCE=ci"
+              } >> "$GITHUB_ENV"
+              exit 0
+            fi
             echo "::notice::$REPO 没有可用的正式版 Release（仅预发布或未附 APK），改用官方默认分支最新上传构建（内核仍锁定该提交）"
             exit 0
           fi
@@ -400,7 +409,6 @@ jobs:
           KSU_VARIANT: ${{ inputs.kernelsu_variant }}
           BUILD_CHANNEL_INPUT: ${{ inputs.build_channel }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CNB_TOKEN: ${{ secrets.CNB_TOKEN || vars.CNB_TOKEN }}
         run: |
           bash "$GITHUB_WORKSPACE/.github/scripts/get-ksu-manager.sh"
 
