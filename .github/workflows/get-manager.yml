@@ -68,6 +68,11 @@ on:
         required: false
         type: boolean
         default: true
+      hybrid_ufs:
+        description: "hybrid UFS 开关（仅用于构建总结展示；开启时向 gki_defconfig 追加 CONFIG_F2FS_FS_HYBRID_UFS=y）"
+        required: false
+        type: boolean
+        default: true
       use_lz4:
         required: false
         type: boolean
@@ -533,6 +538,11 @@ jobs:
           else
             DTB_ROW="➖ 关闭"
           fi
+          if [ "${{ inputs.hybrid_ufs }}" = "true" ]; then
+            HUF_ROW="✅ 启用（CONFIG_F2FS_FS_HYBRID_UFS=y）"
+          else
+            HUF_ROW="➖ 关闭"
+          fi
           if { [ "$PROFILE" = "fastbuild" ] || [ "$PROFILE" = "mi15" ]; } && [ "$VARIANT" != "SukiSU-Nova" ]; then
             case "$KPM_ROW" in
               *关闭*) : ;;
@@ -567,6 +577,7 @@ jobs:
             elif [ "$PROFILE" = "mi15" ]; then
               echo "| 小米系回移补丁 | $XM_ROW |"
               echo "| 内置 DTB | $DTB_ROW |"
+              echo "| hybrid UFS | $HUF_ROW |"
               echo "| SUSFS | $SUS_ROW |"
               echo "| KPM | $KPM_ROW |"
               echo "| BBR 算法 | $BBR_ROW |"

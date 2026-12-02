@@ -81,6 +81,11 @@ on:
         required: true
         type: boolean
         default: 'true'
+      hybrid_ufs:
+        description: '启用 hybrid UFS(小米系必启用)'
+        required: true
+        type: boolean
+        default: 'true'
       ccache_update:
         description: '更新ccache缓存(将本次编译生成的ccache缓存覆盖至仓库缓存，在更改编译配置、源码或需要刷新缓存时开启)'
         required: true
@@ -116,11 +121,12 @@ jobs:
     with:
       kernelsu_variant: ${{ inputs.ksu_type == 'finasu' && 'FinaSU' || inputs.ksu_type == 'bakasu' && 'BakaSU' || 'SukiSU-Nova' }}
       build_channel: ${{ inputs.build_channel }}
-      # 本工作流选项集与通用内核/6.12 快速构建都不同，构建总结按 mi15 档案渲染（只列真实选项 + 回移补丁/内置 DTB 开关行）；
+      # 本工作流选项集与通用内核/6.12 快速构建都不同，构建总结按 mi15 档案渲染（只列真实选项 + 回移补丁/内置 DTB/hybrid UFS 开关行）；
       # 已裁剪 lz4/lz4kd/adios/rekernel/droidspaces，对应 use_* 不传，沿用 get-manager 默认关闭
       summary_profile: mi15
       xiaomi_backport: ${{ inputs.xiaomi_backport }}
       builtin_dtb: ${{ inputs.builtin_dtb }}
+      hybrid_ufs: ${{ inputs.hybrid_ufs }}
       cancel_susfs: ${{ !inputs.susfs_enable }}
       use_bbg: ${{ inputs.baseband_guard }}
       use_net_enhance: ${{ inputs.better_net }}
@@ -551,6 +557,14 @@ jobs:
           # 添加对 Mountify (backslashxx/mountify) 模块的支持
           echo "CONFIG_TMPFS_XATTR=y" >> ./common/arch/arm64/configs/gki_defconfig
           echo "CONFIG_TMPFS_POSIX_ACL=y" >> ./common/arch/arm64/configs/gki_defconfig
+          # hybrid UFS：小米系（15 系列等）的 f2fs 带私有 hybrid UFS 特性，纯 GKI 缺 CONFIG_F2FS_FS_HYBRID_UFS
+          # 时该分区挂载/回放异常，表现为开机失败；红米系用普通 UFS，不需要
+          if [[ "${{ inputs.hybrid_ufs }}" == "true" ]]; then
+            echo "CONFIG_F2FS_FS_HYBRID_UFS=y" >> ./common/arch/arm64/configs/gki_defconfig
+            echo "hybrid UFS: 已追加 CONFIG_F2FS_FS_HYBRID_UFS=y"
+          else
+            echo "hybrid UFS: 未启用"
+          fi
           # 开启O2编译优化配置
           echo "CONFIG_CC_OPTIMIZE_FOR_PERFORMANCE=y" >> ./common/arch/arm64/configs/gki_defconfig
           # 禁用 defconfig 检查
@@ -1006,6 +1020,11 @@ jobs:
             echo "Builtin DTB: enabled (drop stock kernel_dtb + memcomp cmdline)" >> ./ak3.log
           else
             echo "Builtin DTB: disabled" >> ./ak3.log
+          fi
+          if [[ "${{ inputs.hybrid_ufs }}" == "true" ]]; then
+            echo "Hybrid UFS: enabled (CONFIG_F2FS_FS_HYBRID_UFS=y)" >> ./ak3.log
+          else
+            echo "Hybrid UFS: disabled" >> ./ak3.log
           fi
           if [[ "${{ inputs.xiaomi_backport }}" == "true" ]]; then
             echo "Xiaomi backports: erofs-fsoffset + f2fs-fault_report" >> ./ak3.log
