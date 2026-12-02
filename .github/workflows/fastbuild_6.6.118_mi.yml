@@ -16,7 +16,7 @@ env:
   ANDROID_VERSION: 'android15'
   KERNEL_VERSION: '6.6'
   SUB_VERSION: '118_gki'
-  KERNEL_NAME: 'android15-8-g7218e25a44f4-4k'
+  KERNEL_NAME: 'android15-8-gf72a02f47f4b-abogki551678766-4k'
   CCACHE_KEY: ccache-ecsv4-gki-6.6.118-mi15
   # 纯净 AOSP 6.6.118 源码提交（android15-6.6-2026-01，SUBLEVEL=118），两个回移补丁按此提交零 fuzz 校验
   KERNEL_SRC_COMMIT: '7218e25a44f414ea0275b309319cc11a48290124'
@@ -97,7 +97,7 @@ on:
         type: boolean
         default: 'false'
       kernel_suffix:
-        description: '内核后缀(只填 6.6.118- 之后的部分,留空默认 android15-8-g7218e25a44f4-4k,开头别加连字符,勿加空格等影响指令运行的保留字符)'
+        description: '内核后缀(只填 6.6.118- 之后的部分,必须与原厂 uname 完全一致(含 -abogki... 尾巴)否则 vendor 模块拒载;留空默认 android15-8-gf72a02f47f4b-abogki551678766-4k,开头别加连字符,勿加空格等影响指令运行的保留字符)'
         required: false
         type: string
         default: ''
@@ -713,6 +713,53 @@ jobs:
           sed -i 's/${scm_version}//' ./common/scripts/setlocalversion
           echo "CONFIG_LOCALVERSION_AUTO=n" >> ./common/arch/arm64/configs/gki_defconfig
 
+      - name: 对齐原厂内核环境(模块签名与 CRC)
+        run: |
+          cd kernel_workspace
+          DEFCONFIG=./common/arch/arm64/configs/gki_defconfig
+
+          # 1) 关掉 MODULE_SIG_PROTECT：自建内核只信自己的签名密钥，
+          #    Google 签名的 system_dlkm 模块会被 EACCES 静默拒载（rfkill 等保护符号解析不到）
+          sed -i '/^CONFIG_MODULE_SIG_PROTECT=/d; /^# CONFIG_MODULE_SIG_PROTECT is not set$/d' "$DEFCONFIG"
+          echo '# CONFIG_MODULE_SIG_PROTECT is not set' >> "$DEFCONFIG"
+
+          # 2) LTO 必须保持原厂的 LTO_NONE：换 LTO 会改代码生成，vendor 模块 CRC 随之对不上
+          if grep -qE '^CONFIG_LTO_CLANG(_THIN|_FULL)?=y' "$DEFCONFIG"; then
+            echo "::error title=LTO 不匹配::defconfig 开了 Clang LTO，原厂是 LTO_NONE，vendor 模块会被拒载"
+            exit 1
+          fi
+
+          # 3) MODVERSIONS 保持 y：vermagic 里要保留 modversions token，否则 same_magic 判不一致
+          grep -q '^CONFIG_MODVERSIONS=y' "$DEFCONFIG" || echo 'CONFIG_MODVERSIONS=y' >> "$DEFCONFIG"
+
+          # 4) 屏蔽模块 CRC 比较，只保留符号/布局校验：原厂设备内核由 MiCode 树构建，
+          #    genksyms 按源码 token 求哈希，AOSP 重编无法复现其 CRC（实测约 88% 不同），
+          #    不屏蔽则 vendor_dlkm 全被 "disagrees about version of symbol" 拒绝
+          python3 - <<'PY'
+          import re
+          p = 'common/kernel/module/version.c'
+          s = open(p, encoding='utf-8').read()
+          if 'vendor-module CRC parity' in s:
+              print('    check_version 已是 stub，跳过')
+          else:
+              stub = (
+                  'int check_version(const struct load_info *info,\n'
+                  '\t\t  const char *symname,\n'
+                  '\t\t\t struct module *mod,\n'
+                  '\t\t\t const s32 *crc)\n'
+                  '{\n'
+                  '\t/* vendor-module CRC parity: 见工作流注释 */\n'
+                  '\t(void)info; (void)symname; (void)mod; (void)crc;\n'
+                  '\treturn 1;\n'
+                  '}\n'
+              )
+              s2, n = re.subn(r'int check_version\(const struct load_info \*info,.*?\n\}\n', stub, s, count=1, flags=re.S)
+              assert n == 1, 'check_version() 未找到，内核结构可能已变化'
+              assert 'same_magic' in s2 and 'check_modstruct_version' in s2, 'stub 改坏了 version.c 结构'
+              open(p, 'w', encoding='utf-8').write(s2)
+              print('    check_version 已改为 return 1（跳过 CRC 比较）')
+          PY
+          echo "原厂环境对齐完成：MODULE_SIG_PROTECT=off，CRC 比较已屏蔽，LTO 保持 LTO_NONE"
       - name: 设置自定义构建时间
         shell: bash
         env:
