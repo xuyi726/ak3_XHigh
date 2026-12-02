@@ -157,10 +157,27 @@ jobs:
             scripts
             .github/scripts
 
+      - name: 恢复工具链缓存
+        id: toolchain-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            kernel_workspace/clang18
+            kernel_workspace/build-tools
+          key: gki-toolchain-${{ runner.os }}-clang-r510928-buildtools-2024
+
+      - name: 恢复内核源码缓存
+        id: source-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            kernel_workspace/common
+            kernel_workspace/.deps_ready
+          key: gki-common-${{ runner.os }}-${{ env.KERNEL_SRC_COMMIT }}
+
       - name: 安装环境依赖+初始化源码仓库及llvm-clang18工具链
         run: |
-          rm -rf kernel_workspace
-          mkdir kernel_workspace
+          mkdir -p kernel_workspace
           cd kernel_workspace
           echo "当前仓库：$GITHUB_REPOSITORY"
           echo "当前分支：$GITHUB_REF_NAME"
@@ -178,39 +195,70 @@ jobs:
           sudo chmod +x /usr/bin/ccache &&
           rm -f ./ccache &
 
-          # 纯净 AOSP 6.6.118 源码：gitiles 按提交打包，tar 条目相对树根（无顶层目录），直接解到 common/
-          echo "正在拉取 AOSP 6.6.118 源码（提交 ${{ env.KERNEL_SRC_COMMIT }}）..."
-          mkdir -p common &&
-          curl -LSs "https://android.googlesource.com/kernel/common/+archive/${{ env.KERNEL_SRC_COMMIT }}.tar.gz" -o common.tar.gz &&
-          tar -xzf common.tar.gz -C common &&
-          rm -f common.tar.gz &&
-          test -f common/Makefile || { echo "::error::源码解压失败，common/Makefile 不存在"; exit 1; } &
+          # 命中缓存时只补缺的部分：cache key 带源码提交/工具链版本，换版本会自动失效
+          if [ -f common/Makefile ]; then
+            echo "源码命中缓存，跳过下载"
+          else
+            echo "正在拉取 AOSP 6.6.118 源码（提交 ${{ env.KERNEL_SRC_COMMIT }}）..."
+            mkdir -p common &&
+            curl -LSs --fail --retry 5 --retry-all-errors "https://android.googlesource.com/kernel/common/+archive/${{ env.KERNEL_SRC_COMMIT }}.tar.gz" -o common.tar.gz &&
+            tar -xzf common.tar.gz -C common &&
+            rm -f common.tar.gz &
+          fi
 
-          # 工具链取 AOSP 官方 prebuilts：clang-r510928 在 android15-release 分支，
-          # build-tools 在 main-kernel-build-2024 分支（gitiles 归档按目录打 tar，
-          # 单连接下载即可，不支持分段多线程）
-          echo "正在下载 AOSP llvm-clang18 工具链（clang-r510928）..." &&
-          mkdir -p clang18 &&
-          curl -L --fail --retry 3 "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android15-release/clang-r510928.tar.gz" -o clang.tar.gz &&
-          tar -xzf clang.tar.gz -C clang18 &&
-          rm -f clang.tar.gz &
+          if [ -x clang18/bin/clang ]; then
+            echo "clang 工具链命中缓存，跳过下载"
+          else
+            echo "正在下载 AOSP llvm-clang18 工具链（clang-r510928）..."
+            mkdir -p clang18 &&
+            curl -L --fail --retry 3 "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android15-release/clang-r510928.tar.gz" -o clang.tar.gz &&
+            tar -xzf clang.tar.gz -C clang18 &&
+            rm -f clang.tar.gz &
+          fi
 
-          echo "正在下载 AOSP 构建工具..." &&
-          mkdir -p build-tools &&
-          curl -L --fail --retry 3 "https://android.googlesource.com/kernel/prebuilts/build-tools/+archive/refs/heads/main-kernel-build-2024/linux-x86.tar.gz" -o build-tools.tar.gz &&
-          tar -xzf build-tools.tar.gz -C build-tools &&
-          rm -f build-tools.tar.gz &
+          if [ -x build-tools/bin/dtc ]; then
+            echo "构建工具命中缓存，跳过下载"
+          else
+            echo "正在下载 AOSP 构建工具..."
+            mkdir -p build-tools &&
+            curl -L --fail --retry 3 "https://android.googlesource.com/kernel/prebuilts/build-tools/+archive/refs/heads/main-kernel-build-2024/linux-x86.tar.gz" -o build-tools.tar.gz &&
+            tar -xzf build-tools.tar.gz -C build-tools &&
+            rm -f build-tools.tar.gz &
+          fi
 
           wait
           test -f common/Makefile || { echo "::error::源码解压失败，common/Makefile 不存在"; exit 1; }
           test -x clang18/bin/clang || { echo "::error::clang 工具链解压失败，clang18/bin/clang 不存在"; exit 1; }
           test -x build-tools/bin/dtc || { echo "::error::构建工具解压失败，build-tools/bin/dtc 不存在"; exit 1; }
+          if [ -f .deps_ready ]; then
+            echo "依赖已就绪（缓存命中），跳过 dirty 后缀处理"
+          else
+            echo "正在去除 dirty 后缀..."
+            for f in common/scripts/setlocalversion; do
+              sed -i 's/ -dirty//g' "$f"
+              sed -i '$i res=$(echo "$res" | sed '\''s/-dirty//g'\'')' "$f"
+            done
+            touch .deps_ready
+          fi
           echo "所有源码及llvm-clang18工具链初始化完成！"
-          echo "正在去除 dirty 后缀..."
-          for f in common/scripts/setlocalversion; do
-            sed -i 's/ -dirty//g' "$f"
-            sed -i '$i res=$(echo "$res" | sed '\''s/-dirty//g'\'')' "$f"
-          done
+
+      - name: 保存工具链缓存
+        if: steps.toolchain-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            kernel_workspace/clang18
+            kernel_workspace/build-tools
+          key: gki-toolchain-${{ runner.os }}-clang-r510928-buildtools-2024
+
+      - name: 保存内核源码缓存
+        if: steps.source-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            kernel_workspace/common
+            kernel_workspace/.deps_ready
+          key: gki-common-${{ runner.os }}-${{ env.KERNEL_SRC_COMMIT }}
 
       - name: 应用小米系开机兼容补丁(erofs fsoffset + f2fs fault_report)
         if: inputs.xiaomi_backport
