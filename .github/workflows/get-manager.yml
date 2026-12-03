@@ -68,6 +68,11 @@ on:
         required: false
         type: boolean
         default: true
+      stock_align:
+        description: "对齐原厂内核环境开关（仅用于构建总结展示；关闭后不关 MODULE_SIG_PROTECT、不屏蔽模块 CRC 比较）"
+        required: false
+        type: boolean
+        default: true
       use_lz4:
         required: false
         type: boolean
@@ -533,6 +538,11 @@ jobs:
           else
             HUF_ROW="➖ 关闭"
           fi
+          if [ "${{ inputs.stock_align }}" = "true" ]; then
+            ALIGN_ROW="✅ 启用（MODULE_SIG_PROTECT=off + 屏蔽模块 CRC 比较）"
+          else
+            ALIGN_ROW="➖ 关闭"
+          fi
           if { [ "$PROFILE" = "fastbuild" ] || [ "$PROFILE" = "mi15" ]; } && [ "$VARIANT" != "SukiSU-Nova" ]; then
             case "$KPM_ROW" in
               *关闭*) : ;;
@@ -567,6 +577,7 @@ jobs:
             elif [ "$PROFILE" = "mi15" ]; then
               echo "| 内置 DTB | $DTB_ROW |"
               echo "| hybrid UFS | $HUF_ROW |"
+              echo "| 对齐原厂内核环境 | $ALIGN_ROW |"
               echo "| SUSFS | $SUS_ROW |"
               echo "| KPM | $KPM_ROW |"
               echo "| BBR 算法 | $BBR_ROW |"

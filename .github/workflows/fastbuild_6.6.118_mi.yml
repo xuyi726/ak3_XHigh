@@ -79,6 +79,11 @@ on:
         required: true
         type: boolean
         default: 'true'
+      stock_align:
+        description: '启用 对齐原厂内核环境(小米系必启用)'
+        required: true
+        type: boolean
+        default: 'true'
       ccache_update:
         description: '启用 更新ccache缓存(将本次编译生成的ccache缓存覆盖至仓库缓存，在更改编译配置、源码或需要刷新缓存时开启)'
         required: true
@@ -114,11 +119,12 @@ jobs:
     with:
       kernelsu_variant: ${{ inputs.ksu_type == 'finasu' && 'FinaSU' || inputs.ksu_type == 'bakasu' && 'BakaSU' || 'SukiSU-Nova' }}
       build_channel: ${{ inputs.build_channel }}
-      # 本工作流选项集与通用内核/6.12 快速构建都不同，构建总结按 mi15 档案渲染（只列真实选项 + 内置 DTB/hybrid UFS 开关行）；
+      # 本工作流选项集与通用内核/6.12 快速构建都不同，构建总结按 mi15 档案渲染（只列真实选项 + 内置 DTB/hybrid UFS/对齐原厂 开关行）；
       # 已裁剪 lz4/lz4kd/adios/rekernel/droidspaces，对应 use_* 不传，沿用 get-manager 默认关闭
       summary_profile: mi15
       builtin_dtb: ${{ inputs.builtin_dtb }}
       hybrid_ufs: ${{ inputs.hybrid_ufs }}
+      stock_align: ${{ inputs.stock_align }}
       cancel_susfs: ${{ !inputs.susfs_enable }}
       use_bbg: ${{ inputs.baseband_guard }}
       use_net_enhance: ${{ inputs.better_net }}
@@ -684,6 +690,7 @@ jobs:
           echo "CONFIG_LOCALVERSION_AUTO=n" >> ./common/arch/arm64/configs/gki_defconfig
 
       - name: 对齐原厂内核环境(模块签名与 CRC)
+        if: inputs.stock_align
         run: |
           cd kernel_workspace
           DEFCONFIG=./common/arch/arm64/configs/gki_defconfig
