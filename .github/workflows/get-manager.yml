@@ -58,11 +58,6 @@ on:
         required: false
         type: string
         default: "kernel"
-      xiaomi_backport:
-        description: "小米系回移补丁开关（仅用于构建总结展示）"
-        required: false
-        type: boolean
-        default: true
       builtin_dtb:
         description: "内置 DTB 开关（仅用于构建总结展示；小米系刷入时丢弃原 kernel_dtb 并清理 memcomp）"
         required: false
@@ -528,11 +523,6 @@ jobs:
           [ -n "$SUFFIX_ROW" ] || SUFFIX_ROW="默认"
           FB_TIME_ROW="${{ inputs.build_time }}"
           [ -n "$FB_TIME_ROW" ] || FB_TIME_ROW="内置默认（Mon Jul 20 18:34:35 UTC 2026）"
-          if [ "${{ inputs.xiaomi_backport }}" = "true" ]; then
-            XM_ROW="✅ 启用（erofs-fsoffset + f2fs-fault_report）"
-          else
-            XM_ROW="➖ 关闭"
-          fi
           if [ "${{ inputs.builtin_dtb }}" = "true" ]; then
             DTB_ROW="✅ 启用（丢弃原 kernel_dtb + 清理 memcomp 参数）"
           else
@@ -575,7 +565,6 @@ jobs:
               echo "| 内核后缀 | $SUFFIX_ROW |"
               echo "| 自定义构建时间 | $FB_TIME_ROW |"
             elif [ "$PROFILE" = "mi15" ]; then
-              echo "| 小米系回移补丁 | $XM_ROW |"
               echo "| 内置 DTB | $DTB_ROW |"
               echo "| hybrid UFS | $HUF_ROW |"
               echo "| SUSFS | $SUS_ROW |"
