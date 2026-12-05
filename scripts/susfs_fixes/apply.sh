@@ -1295,3 +1295,56 @@ susfs_priority_uid_filter_guard_compat() {
   echo "SUSFS priority uid filter 守卫步骤：已包裹"
 }
 susfs_priority_uid_filter_guard_compat
+
+# ---- susfs4ksu 2026-12-05 重构：隐藏符号表搬进 is_ignored_symbol() 后用了未声明的 p ----
+# 上游 58c8f258（"kernel & KernelSU: Refactor KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS"）
+# 把 ksu_susfs_prefixes[] 与过滤循环从 read_symbol()（那里有 char *name, type, *p;）
+# 整段搬进 scripts/kallsyms.c 的 is_ignored_symbol()，循环却仍写 p，而该函数在
+# 6.6 上只剩 type 判断、根本没有 p 声明 ⇒ HOSTCC scripts/kallsyms 报
+# use of undeclared identifier 'p'（实测 AOSP 6.6.118 报 5 条，落在 617/618 行；
+# 用同一份 base 复现，报错行号一致）。kallsyms 是内核构建的 host 工具，编不过
+# 整条构建链就停在这里，与 SUSFS 功能开关是否启用无关。
+# 判据只看内容：有隐藏符号表，且过滤循环仍是未包块的 if (ksu_susfs_symbol_hide)
+# 后面裸着 for (p = ...)。处理成独立作用域并在块内声明 p：不依赖该函数后面
+# 有没有 const char *p;（有的内核在 kallsyms.c 上做过本地改造，直接补在函数头
+# 会重复定义），也不改动数组内容与过滤逻辑。声明类型要跟数组元素一致
+# （const char * const *），否则 p 会退化成 const char *、*p 变成 char。
+# 上游以后自己补上声明、if 行带 { 时不再命中，自动跳过。
+susfs_kallsyms_hide_prefix_compat() {
+  local f="$KERNEL_ROOT/common/scripts/kallsyms.c"
+  if [[ ! -f "$f" ]]; then
+    echo "SUSFS kallsyms 隐藏符号步骤：未找到 scripts/kallsyms.c，跳过"
+    return 0
+  fi
+  if ! grep -qF 'ksu_susfs_prefixes' "$f"; then
+    echo "SUSFS kallsyms 隐藏符号步骤：补丁里没有隐藏符号表，跳过"
+    return 0
+  fi
+  if ! grep -qE '^[[:space:]]*if \(ksu_susfs_symbol_hide\)[[:space:]]*$' "$f"; then
+    echo "SUSFS kallsyms 隐藏符号步骤：过滤循环已带作用域（或已补声明），跳过"
+    return 0
+  fi
+  echo "SUSFS kallsyms 隐藏符号步骤：为 is_ignored_symbol() 的过滤循环补 p 声明"
+  if ! perl -0777 -i -pe '
+    my $nl = /\r\n/ ? "\r\n" : "\n";
+    my $n = ($_ =~ s{^([ \t]*)if\s*\(ksu_susfs_symbol_hide\)\r?\n\1\tfor\s*\(\s*p\s*=\s*ksu_susfs_prefixes;\s*\*p;\s*p\+\+\s*\)\r?\n(\1\t\tif\s*\(\s*!strncmp\(name,\s*\*p,\s*strlen\(\*p\)\)\s*\)\r?\n\1\t\t\treturn true;\r?\n)}{${1}if (ksu_susfs_symbol_hide) {${nl}${1}\tconst char * const *p;${nl}${nl}${1}\tfor (p = ksu_susfs_prefixes; *p; p++)${nl}${2}${1}}${nl}}ms);
+    die "kallsyms.c 隐藏符号过滤循环结构不匹配（n=$n）\n" unless $n == 1;
+  ' "$f"; then
+    echo "::warning title=SUSFS kallsyms::隐藏符号过滤循环结构不匹配，未改动（上游写法可能已变，请人工核对）"
+    return 0
+  fi
+  if ! perl -0777 -ne '
+    my $s = $_;
+    my $i = index($s, "if (ksu_susfs_symbol_hide) {");
+    die "缺少带作用域的 if 块\n" if $i < 0;
+    my $d = index($s, "const char * const *p;", $i);
+    die "块内缺少 p 声明\n" if $d < 0;
+    my $l = index($s, "for (p = ksu_susfs_prefixes", $d);
+    die "过滤循环不在声明之后\n" if $l < 0;
+  ' "$f"; then
+    echo "::error::kallsyms.c 隐藏符号块复判未通过" >&2
+    exit 1
+  fi
+  echo "SUSFS kallsyms 隐藏符号步骤：已在 if 内独立作用域补上 const char * const *p"
+}
+susfs_kallsyms_hide_prefix_compat
