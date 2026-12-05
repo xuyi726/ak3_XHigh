@@ -15,7 +15,7 @@ env:
   KERNEL_VERSION: '6.6'
   SUB_VERSION: '118_gki'
   KERNEL_NAME: 'android15-8-gf72a02f47f4b-abogki551678766-4k'
-  CCACHE_KEY: ccache-ecsv4-gki-6.6.118-mi15
+  CCACHE_KEY: ccache-ecsv4-gki-6.6.118-mi
   # 纯净 AOSP 6.6.118 源码提交（android15-6.6-2026-01，SUBLEVEL=118）
   KERNEL_SRC_COMMIT: '7218e25a44f414ea0275b309319cc11a48290124'
 
@@ -266,7 +266,7 @@ jobs:
           echo "当前磁盘空间："
           df -h
           echo "当前构建内核版本：${{ env.KERNEL_VERSION }}.${{ env.SUB_VERSION }}"
-          echo "CCACHE_REAL_KEY=${{ env.CCACHE_KEY }}-mi15" >> $GITHUB_ENV
+          echo "CCACHE_REAL_KEY=${{ env.CCACHE_KEY }}-Neverask" >> $GITHUB_ENV
 
       - name: 载入当前版本内核的 ccache缓存
         uses: actions/cache@v5
