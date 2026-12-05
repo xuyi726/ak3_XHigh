@@ -410,30 +410,69 @@ task_mmu_ensure_susfs_def_include() {
 }
 task_mmu_ensure_susfs_def_include
 
-# 为尚未提供 SU 会话 FD 接口的 SukiSU-Nova/BakaSU 恢复旧版 exec hook 行为
-EXEC_HELPER=""
-if [[ "$KSU_VARIANT" == SukiSU-Nova* || "$KSU_VARIANT" == "BakaSU" || "$KSU_VARIANT" == "ReSukiSU" ]]; then
-  if grep -qF 'ksu_install_su_fd();' fs/exec.c; then
-    EXEC_HELPER="ksu_install_su_fd"
-  elif grep -qF 'ksu_handle_post_execveat_sucompat(' fs/exec.c; then
-    EXEC_HELPER="ksu_handle_post_execveat_sucompat"
+# ---- KSU 侧缺少新 exec hook 接口时，从 fs/exec.c 摘掉 SUSFS 注入的 SU 会话 / preinit 代码 ----
+# susfs4ksu 2026-12-05 的重构（58c8f258）把 do_execveat_common 的钩子改成
+# ksu_handle_execveat() / ksu_handle_post_execveat_sucompat() / preinit 三件套，
+# 这些接口由上游 kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch 提供；
+# 本仓库走变体原生 SUSFS 支持，SukiSU-Nova/BakaSU/ReSukiSU 还没实现时
+# fs/exec.c 会引用不存在的符号。原先的逐行 sed 只认旧形态（裸 if 块），
+# 新版还多了 KSU_NO_PREINIT 嵌套块与局部变量声明，删不干净就在这一步
+# ::error 中断（运行 47528498483 即此）。
+# 改成按 #ifdef CONFIG_KSU_SUSFS 整块摘除：只删块内出现这些接口/变量的块
+# （extern 声明、局部变量、开头钩子段、bprm_execve 之后的后置段），
+# susfs_def.h 的 include 不动；摘完复判符号归零，仍有残留才报错。
+ksu_exec_hook_compat() {
+  local exec_f=fs/exec.c
+  if [[ ! -f "$exec_f" ]]; then
+    echo "KSU exec hook 兼容：未找到 fs/exec.c，跳过"
+    return 0
   fi
-fi
-if [[ -n "$EXEC_HELPER" ]] \
-  && ! grep -RqsE --include='*.c' "^[[:space:]]*int[[:space:]]+${EXEC_HELPER}[[:space:]]*\(" "$KERNEL_ROOT/KernelSU/kernel"; then
-  echo "$KSU_VARIANT 尚未提供 $EXEC_HELPER，恢复旧版 exec hook"
-  sed -i '/^extern int ksu_install_su_fd(void);$/d' fs/exec.c
-  sed -i '/^extern int ksu_handle_post_execveat_sucompat(/,+1d' fs/exec.c
-  sed -i 's/is_su_session = !\(ksu_handle_execveat[^;]*;\)/\1/' fs/exec.c
-  sed -i '/^[[:space:]]*bool is_su_session = false;$/d' fs/exec.c
-  sed -i '/^[[:space:]]*if (unlikely(is_su_session && retval >= 0))$/,+1d' fs/exec.c
-  sed -i '/^[[:space:]]*if (unlikely(is_su_session))$/,+1d' fs/exec.c
-  sed -i '/^#ifdef CONFIG_KSU_SUSFS$/N;/^#ifdef CONFIG_KSU_SUSFS\n#endif \/\/ #ifdef CONFIG_KSU_SUSFS$/d' fs/exec.c
-  if grep -qE 'ksu_install_su_fd|ksu_handle_post_execveat_sucompat|is_su_session' fs/exec.c; then
-    echo "::error::$KSU_VARIANT exec hook 结构已变化，无法完成兼容修复"
+  if grep -RqsE --include='*.c' '^[[:space:]]*int[[:space:]]+ksu_handle_post_execveat_sucompat[[:space:]]*\(' "$KERNEL_ROOT/KernelSU/kernel"; then
+    echo "KSU exec hook 兼容：KernelSU 已提供 ksu_handle_post_execveat_sucompat，跳过"
+    return 0
+  fi
+  if ! grep -qE 'ksu_handle_post_execveat_sucompat|is_su_session|ksu_install_su_fd' "$exec_f"; then
+    echo "KSU exec hook 兼容：fs/exec.c 里没有新版钩子，跳过"
+    return 0
+  fi
+  echo "$KSU_VARIANT 尚未提供 ksu_handle_post_execveat_sucompat，摘除 fs/exec.c 的新版 exec hook"
+  if ! perl -0777 -i -pe '
+    my $nl = /\r\n/ ? "\r\n" : "\n";
+    my @L = split /\r?\n/, $_, -1;
+    my @mark = ("ksu_install_su_fd", "ksu_handle_post_execveat_sucompat", "ksu_handle_execveat(",
+                "is_su_session", "is_ksu_preinit_session", "preinit_fd",
+                "ksu_preinit_handle_post_execveat", "ksu_setup_preinit_file",
+                "ksu_su_compat_enabled", "susfs_is_sdcard_android_data_not_decrypted", "orig_flow");
+    my @out; my $i = 0; my $dropped = 0;
+    while ($i < @L) {
+      if ($L[$i] =~ /^[ \t]*#\s*ifdef[ \t]+CONFIG_KSU_SUSFS\b/
+          || $L[$i] =~ /^[ \t]*#\s*if[ \t]+defined\(?[ \t]*CONFIG_KSU_SUSFS\b/) {
+        my $depth = 0; my $j = $i;
+        while ($j < @L) {
+          $depth++ if $L[$j] =~ /^[ \t]*#\s*if(?:def|ndef)?\b/;
+          $depth-- if $L[$j] =~ /^[ \t]*#\s*endif\b/;
+          last if $depth == 0 && $j > $i;
+          $j++;
+        }
+        die "unterminated #ifdef at line " . ($i+1) . "\n" if $j >= @L;
+        my $blk = join("\n", @L[$i..$j]);
+        my $hit = 0;
+        for my $m (@mark) { if (index($blk, $m) >= 0) { $hit = 1; last; } }
+        if ($hit) { $dropped++; $i = $j + 1; next; }
+      }
+      push @out, $L[$i]; $i++;
+    }
+    my $res = join($nl, @out);
+    for my $m (@mark) { if (index($res, $m) >= 0) { die "residual marker: $m\n"; } }
+    die "no block dropped\n" if $dropped == 0;
+    $_ = $res;
+  ' "$exec_f"; then
+    echo "::error::$KSU_VARIANT exec hook 结构已变化，无法完成兼容修复" >&2
     exit 1
   fi
-fi
+  echo "KSU exec hook 兼容：已按 #ifdef 块摘除（susfs_def.h 的 include 保留）"
+}
+ksu_exec_hook_compat
 
 # 上游 5.10 主补丁把 susfs_sus_kstat_spoof_vfs_statfs 的 extern 声明放在了
 # fs/statfs.c 的使用点之后（vfs_statfs 之前），clang -Werror 报隐式声明；
