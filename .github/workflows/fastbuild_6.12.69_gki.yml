@@ -625,6 +625,24 @@ jobs:
               echo "::warning title=SUSFS Inline 不可用::当前 FinaSU 未提供 Inline hook 选项，使用默认 Tracepoint 后端"
             fi
           fi
+
+          # SukiSU-Nova(builtin) + SUSFS：管理器「钩子类型」由 KernelSU 的
+          # do_get_hook_type() 决定，只有 CONFIG_KSU_SUSFS 与
+          # CONFIG_KSU_SUSFS_INLINE_HOOK 同时成立才显示 "SUSFS Inline Hook"，
+          # 否则退回 Tracepoint/Syscall Table 等默认后端（内核 Kconfig 虽有
+          # default y，但上游改默认或换分支都会掉回默认值，这里显式打开）。
+          # 前置校验：Kconfig 有该选项，且 fs/exec.c 里确实有 SUSFS 直调点
+          # （ksu_handle_execveat），缺调用点时保持默认后端，避免编不过。
+          if [[ "${{ github.event.inputs.ksu_type }}" == "sukisu-nova" && "${{ github.event.inputs.susfs_enable }}" == "true" ]]; then
+            if grep -q '^config KSU_SUSFS_INLINE_HOOK' ./KernelSU/kernel/Kconfig 2>/dev/null \
+              && grep -q 'ksu_handle_execveat' ./common/fs/exec.c 2>/dev/null; then
+              sed -i '/^CONFIG_KSU_SUSFS_INLINE_HOOK=/d' ./common/arch/arm64/configs/gki_defconfig
+              echo "CONFIG_KSU_SUSFS_INLINE_HOOK=y" >> ./common/arch/arm64/configs/gki_defconfig
+              echo "SukiSU-Nova: 已启用 SUSFS Inline hook 后端"
+            else
+              echo "::warning title=SUSFS Inline 不可用::Kconfig 缺 KSU_SUSFS_INLINE_HOOK 或 fs/exec.c 没有 SUSFS 直调点，保持默认后端"
+            fi
+          fi
           # KPM 为 SukiSU-Nova 内核内置功能（CONFIG_KPM），其它变体无此配置项
           if [[ "${{ github.event.inputs.kpm_enable }}" == "true" ]]; then
             if [[ "${{ github.event.inputs.ksu_type }}" == "sukisu-nova" ]]; then
@@ -997,9 +1015,10 @@ jobs:
             echo "KSU_KERNEL_DIR=$(pwd)/../KernelSU/kernel"
           fi
           if ! make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" OBJCOPY="llvm-objcopy" O=out $KSU_KERNEL_DIR_ARG Image; then
-            if grep -qx 'CONFIG_KSU_HOOK_SUSFS_INLINE=y' ./arch/arm64/configs/gki_defconfig; then
+            if grep -qx 'CONFIG_KSU_HOOK_SUSFS_INLINE=y' ./arch/arm64/configs/gki_defconfig \
+              || grep -qx 'CONFIG_KSU_SUSFS_INLINE_HOOK=y' ./arch/arm64/configs/gki_defconfig; then
               echo "::warning title=SUSFS Inline 编译失败::回退到默认 Tracepoint 后端重新编译"
-              sed -i '/^CONFIG_KSU_HOOK_SUSFS_INLINE=y$/d' ./arch/arm64/configs/gki_defconfig
+              sed -i '/^CONFIG_KSU_HOOK_SUSFS_INLINE=y$/d;/^CONFIG_KSU_SUSFS_INLINE_HOOK=y$/d' ./arch/arm64/configs/gki_defconfig
               make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="clang" LD="ld.lld" OBJCOPY="llvm-objcopy" O=out gki_defconfig
               make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" OBJCOPY="llvm-objcopy" O=out $KSU_KERNEL_DIR_ARG Image
               echo "已回退到默认 Tracepoint 后端完成编译"
