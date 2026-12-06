@@ -79,6 +79,12 @@ if [ ! -d "$DIR/.git" ]; then
   clone_partial || { echo "::error::无法克隆 SukiSU：$REPO"; exit 1; }
 fi
 prepare_tree
+# 命中 actions/cache 恢复的仓库可能带着上一轮的本地改动（ksu_post_setup、
+# uapi 同步、seccomp 补丁新增文件等）；checkout 前先清干净，否则会以
+# "would be overwritten" 一直失败，最后白走完整克隆。放在 sparse 配置之后
+# 做，避免 reset 先把整个 main 工作区拉下来。
+git -C "$DIR" reset --hard -q >/dev/null 2>&1 || true
+git -C "$DIR" clean -fdxq >/dev/null 2>&1 || true
 
 # 预热目标分支的 blob，setup.sh 的 checkout 就不再依赖网络
 if [ -n "$want" ] && ! checkout_want; then

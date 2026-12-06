@@ -468,6 +468,17 @@ jobs:
           echo "BRANCH=$BRANCH" >> $GITHUB_ENV
           echo "KSU 分支: $BRANCH"
 
+      # KernelSU 仓库缓存：镜像较慢（blobless 克隆实测也要 2 分多），命中后只做增量 fetch。
+      # 键带 run_id/run_attempt，每次保存新副本；restore-keys 取最近一次。
+      - name: 恢复 KernelSU 仓库缓存
+        if: inputs.ksu_variant != 'none'
+        uses: actions/cache/restore@v5
+        with:
+          path: kernel_workspace/KernelSU
+          key: ksu-repo-${{ inputs.ksu_variant }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ksu-repo-${{ inputs.ksu_variant }}-
+
       - name: 添加 KernelSU
         working-directory: ${{ env.KERNEL_ROOT }}
         env:
@@ -644,6 +655,13 @@ jobs:
           else
             echo "KSU_LATEST_COMMIT_DATE=未知" >> $GITHUB_ENV
           fi
+
+      - name: 保存 KernelSU 仓库缓存
+        if: inputs.ksu_variant != 'none'
+        uses: actions/cache/save@v5
+        with:
+          path: kernel_workspace/KernelSU
+          key: ksu-repo-${{ inputs.ksu_variant }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # 在内核源码和 KSU 准备完成后再获取 SUSFS，避免在前期集中拉取。
       - name: 克隆 SUSFS 源码

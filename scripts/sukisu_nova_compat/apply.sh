@@ -39,8 +39,16 @@ LSM_FILE="$KSU_DIR/kernel/hook/lsm_hook.c"
 # 2026-11-28 起上游把 LSM 注册重构成 kernel/hook/lsm/{list,static,manual,ultralegacy}.c
 # 的纯函数指针劫持，不再调用 security_add_hooks()，6.8+ 的 lsm_id 兼容补丁随之作废
 # （补丁文件已删除）。仅当仍命中旧版 lsm_hook.c（老上游）时提示，不再打补丁。
-if [ -f "$LSM_FILE" ]; then
-  echo "::warning title=SukiSU-Nova 兼容::检测到旧版 kernel/hook/lsm_hook.c，lsm_id 补丁已随上游重构移除，请确认 6.8+ 注册方式"
+# 只有文件里真的还在调用 security_add_hooks()（老上游）且内核 >= 6.8 时才提醒：
+# 6.8 起该接口需要 const struct lsm_id，旧写法编不过；6.6/6.7 不需要。
+# 2026-11-28 之后上游改成纯函数指针劫持，文件里已没有 security_add_hooks，
+# 不该再对 6.6 构建报出 "请确认 6.8+ 注册方式" 这种误报（运行 47626091986）。
+if [ -f "$LSM_FILE" ] && grep -q 'security_add_hooks' "$LSM_FILE"; then
+  case "${KERNEL_VERSION:-}" in
+    4.*|5.*|6.[0-7]) echo "lsm_hook.c 仍用 security_add_hooks()，${KERNEL_VERSION} 上不需要 lsm_id，跳过" ;;
+    "") ;;
+    *) echo "::warning title=SukiSU-Nova 兼容::lsm_hook.c 仍用 security_add_hooks()，内核 ${KERNEL_VERSION} 需要 const struct lsm_id；上游 lsm_id 补丁已移除，请人工确认 6.8+ 注册方式" ;;
+  esac
 fi
 
 # ---- Seccomp 过滤模式（builtin 分支）----

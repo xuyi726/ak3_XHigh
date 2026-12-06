@@ -178,16 +178,31 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y git curl jq unzip
 
+      # KernelSU 仓库缓存：镜像较慢，命中后只做增量 fetch；版本仍按最新 origin/main 计算。
+      - name: 恢复 KernelSU 仓库缓存
+        if: inputs.kernelsu_variant == 'SukiSU-Nova'
+        uses: actions/cache/restore@v5
+        with:
+          path: KernelSU
+          key: ksu-mgr-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ksu-mgr-
+
       - name: 获取 KSU & SUSFS 版本
         id: get_version
         run: |
 
           if [ "${{ inputs.kernelsu_variant }}" == "SukiSU-Nova" ]; then
             echo "This is the SukiSU-Nova variant"
-            # 上游整包约 78MB（大头是管理器资源和历史 blob），CI 上完整克隆要三四分钟。
-            # 这里只取提交与树对象（--filter=blob:none，约 7MB），需要某个文件时 git 再按需
-            # 抓那一个 blob；版本号用本地 rev-list 统计，不额外依赖网络接口。
-            git clone --filter=blob:none --no-checkout https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git KernelSU
+            # 上游整包约 78MB（大头是管理器资源和历史 blob），完整克隆要三四分钟；
+            # 只取提交与树对象（--filter=blob:none，约 7MB）。镜像慢，优先复用上一轮
+            # 的仓库缓存（restore 在上一步），只做增量 fetch；版本按 origin/main 计。
+            if [ -d KernelSU/.git ]; then
+              echo "命中 KernelSU 仓库缓存，增量抓取最新提交"
+              git -C KernelSU fetch -q origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+            else
+              git clone --filter=blob:none --no-checkout https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git KernelSU
+            fi
           elif [ "${{ inputs.kernelsu_variant }}" == "BakaSU" ]; then
             echo "This is the BakaSU variant"
             git clone https://github.com/Baka-SU/BakaSU.git KernelSU
@@ -201,12 +216,16 @@ jobs:
 
           cd KernelSU
 
-          # 计算KSU版本号
-          KSU_GIT_VERSION=$(git rev-list --count HEAD)
+          # 计算KSU版本号（SukiSU-Nova 用缓存仓库时 HEAD 可能是旧的，按 origin/main 计）
+          if [ "${{ inputs.kernelsu_variant }}" == "SukiSU-Nova" ]; then
+            KSU_GIT_VERSION=$(git rev-list --count origin/main)
+          else
+            KSU_GIT_VERSION=$(git rev-list --count HEAD)
+          fi
 
           if [ "${{ inputs.kernelsu_variant }}" == "SukiSU-Nova" ]; then
             # 版本公式随上游发布调整（VERSION_BASE/OFFSET 与加减号都会变），按源码求值
-            KSU_VERSION=$(bash "$GITHUB_WORKSPACE/.github/scripts/ksu-version.sh" . HEAD)
+            KSU_VERSION=$(bash "$GITHUB_WORKSPACE/.github/scripts/ksu-version.sh" . origin/main)
           elif [ "${{ inputs.kernelsu_variant }}" == "FinaSU" ]; then
             # FinaSU 内核 Kbuild 与管理器 build.gradle.kts 均以 30000 + git 提交数计算版本
             KSU_VERSION=$((30000 + KSU_GIT_VERSION))
@@ -416,6 +435,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           bash "$GITHUB_WORKSPACE/.github/scripts/get-ksu-manager.sh"
+
+      - name: 保存 KernelSU 仓库缓存
+        if: inputs.kernelsu_variant == 'SukiSU-Nova'
+        uses: actions/cache/save@v5
+        with:
+          path: KernelSU
+          key: ksu-mgr-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: 添加 SUSFS 模块
         id: add_SUSFS

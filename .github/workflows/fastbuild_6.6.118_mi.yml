@@ -309,6 +309,17 @@ jobs:
             ccache -sv
           fi
 
+      # KernelSU 仓库缓存：镜像较慢（blobless 克隆实测也要 2 分多），命中后只做增量 fetch。
+      # 键带 run_id/run_attempt，每次保存新副本；restore-keys 取最近一次。
+      - name: 恢复 KernelSU 仓库缓存
+        if: inputs.ksu_type != 'none'
+        uses: actions/cache/restore@v5
+        with:
+          path: kernel_workspace/KernelSU
+          key: ksu-repo-${{ inputs.ksu_type }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            ksu-repo-${{ inputs.ksu_type }}-
+
       - name: 添加KernelSU
         env:
           KSU_PIN: ${{ needs.get-ksu-manager.outputs.ksuCommit }}
@@ -457,6 +468,13 @@ jobs:
             echo "已选择无内置KernelSU模式，跳过KernelSU配置..."
           fi
 
+      - name: 保存 KernelSU 仓库缓存
+        if: inputs.ksu_type != 'none'
+        uses: actions/cache/save@v5
+        with:
+          path: kernel_workspace/KernelSU
+          key: ksu-repo-${{ inputs.ksu_type }}-${{ github.run_id }}-${{ github.run_attempt }}
+
       - name: 计算 AnyKernel3 命名版本
         run: |
           # 包名与管理器对齐：KSUVER 是「添加KernelSU」按管理器提交算出的版本，
@@ -492,7 +510,7 @@ jobs:
           cd kernel_workspace
           # builtin 与官方 main 的 UAPI 需对齐，否则管理器首页会提示"需要更新内核"
           bash "$GITHUB_WORKSPACE/scripts/ksu_uapi_sync/sync_uapi.sh" KernelSU
-          # 6.8+ security_add_hooks 新签名 / builtin 的 seccomp 过滤模式 / 6.12 LSM static call 槽位（内容检测，6.6 不适用则自动跳过）
+          # SukiSU-Nova 兼容：builtin 的 seccomp 过滤模式（6.8+ security_add_hooks、6.12 LSM static call 槽位已随上游重构不再需要，内容检测会自动跳过）
           bash "$GITHUB_WORKSPACE/scripts/sukisu_nova_compat/apply.sh" KernelSU
 
       - name: 应用 KernelSU & SUSFS 补丁
