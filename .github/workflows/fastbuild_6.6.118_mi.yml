@@ -65,7 +65,7 @@ on:
         type: boolean
         default: 'false'
       baseband_guard:
-        description: '启用 内核级基带保护(阻止一切对非用户分区的写入，有效防止格机; 6.6 上未充分验证，默认关闭)'
+        description: '启用 内核级基带保护(阻止一切对非用户分区的写入)'
         required: true
         type: boolean
         default: 'false'
@@ -95,12 +95,12 @@ on:
         type: boolean
         default: 'false'
       kernel_suffix:
-        description: '内核后缀(只填 6.6.118- 之后的部分,必须与原厂 uname 完全一致(含 -abogki... 尾巴)否则 vendor 模块拒载;留空默认 android15-8-gf72a02f47f4b-abogki551678766-4k,开头别加连字符,勿加空格等影响指令运行的保留字符)'
+        description: '内核后缀(只填 6.6.118- 之后的部分;留空＝内置默认,开头别加连字符,勿加空格等影响指令运行的保留字符)'
         required: false
         type: string
         default: ''
       build_time:
-        description: '自定义构建时间(留空=内置默认 Mon Jul 20 18:34:35 UTC 2026; 自定义格式示例 Sun Dec  1 08:10:00 UTC 2026)'
+        description: '自定义构建时间(留空=内置默认; 自定义格式示例 Sun Dec  1 08:10:00 UTC 2026)'
         required: false
         type: string
         default: ''
