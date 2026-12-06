@@ -312,7 +312,9 @@ jobs:
       # KernelSU 仓库缓存：镜像较慢（blobless 克隆实测也要 2 分多），命中后只做增量 fetch。
       # 键带 run_id/run_attempt，每次保存新副本；restore-keys 取最近一次。
       - name: 恢复 KernelSU 仓库缓存
-        if: inputs.ksu_type != 'none'
+        # 只有 SukiSU-Nova 的检出走 ksu_clone_setup.sh（能复用已存在目录）；
+        # FinaSU/BakaSU 仍然无条件 clone，缓存还原会让它们撞 already exists。
+        if: inputs.ksu_type == 'sukisu-nova'
         uses: actions/cache/restore@v5
         with:
           path: kernel_workspace/KernelSU
@@ -329,6 +331,8 @@ jobs:
           cd kernel_workspace
           if [[ ${{ github.event.inputs.ksu_type }} == "finasu" ]]; then
             echo "正在配置FinaSU..."
+            # 目录可能来自上一轮残留或旧缓存，clone 前先清掉
+            rm -rf KernelSU
             git clone https://github.com/LyraVoid/FinaSU.git KernelSU
             cd KernelSU
             # 对齐 get-manager 选定的提交：正式通道为 Release 标签提交，最新通道为管理器构建提交；
@@ -469,7 +473,7 @@ jobs:
           fi
 
       - name: 保存 KernelSU 仓库缓存
-        if: inputs.ksu_type != 'none'
+        if: inputs.ksu_type == 'sukisu-nova'
         uses: actions/cache/save@v5
         with:
           path: kernel_workspace/KernelSU
