@@ -58,9 +58,9 @@ Built upon [AnyKernel3](https://github.com/osm0sis/AnyKernel3), this repository 
    - `ksu_variant`: KernelSU variant (SukiSU-Nova / BakaSU / FinaSU)
    - `build_channel`: build channel
      - `正式 (Release)`: manager APK taken from the latest **stable** upstream Release (`prerelease=false`) and the kernel pinned to that release tag commit, so manager and kernel come from the same source tree; when the upstream only ships rc/pre-releases (e.g. BakaSU), the newest official default-branch build is used and pinned instead
-     - `最新 (HEAD)`: kernel pinned to the default-branch HEAD, and the manager is the official CI build whose version matches HEAD (SukiSU-Nova / BakaSU; FinaSU uses the latest Release). When no build matches HEAD, the kernel is pinned to the selected manager build's commit instead, so kernel and manager still come from the same source tree. For SukiSU-Nova the sources are the upstream Forgejo repo (`git.zako.shirkneko.top/shirkneko/SukiSU`) and the manager comes from its newest non-expired `sukisu-manager` action artifact; newer rolling builds are published to cnb.cool only (login required) and the log says so explicitly. When no artifact is available the channel falls back to the newest stable Release
+     - `最新 (HEAD)`: kernel pinned to the default-branch HEAD, and the manager is the official CI build whose version matches HEAD (SukiSU-Nova / BakaSU; FinaSU uses the latest Release). When no build matches HEAD, the kernel is pinned to the selected manager build's commit instead, so kernel and manager still come from the same source tree. For SukiSU-Nova the sources are the Codeberg mirror `codeberg.org/ShirkNeko/SukiSU` (with `builtin` for SUSFS builds) and the manager comes from the rolling `manager-ci` Release at `codeberg.org/zako_nya/SukiSU`, pinned to the commit recorded in that Release; the retired Forgejo's non-expired `sukisu-manager` action artifact is only a fallback. When nothing is available the channel falls back to the newest stable Release
      - Both channels print the selected channel, pinned commit and manager version in the logs and the run summary
-     - Optional secret/variable `CNB_TOKEN`: a cnb.cool access token (read-only). The latest channel reads the rolling SukiSU-Nova manager from the public mirror `cnb.cool/sukisu-nova/Release` (branch `manager-ci`) anonymously, so the token is only a fallback if upstream ever restricts that mirror. If the mirror is unreachable the newest Forgejo action artifact is used instead, and the log says so
+     - No token is needed for SukiSU-Nova manager downloads: the rolling `manager-ci` Release on Codeberg is public. The former cnb.cool mirror (`cnb.cool/sukisu-nova/Release`) has been frozen by its host, so `CNB_TOKEN` is no longer read
    - Feature switches: `enable_susfs`, `use_zram`, `use_bbg`, `use_net_enhance`, `use_kpm`, etc.
 4. Once the build finishes, download the **Artifacts** from the run page:
    - `AnyKernel3.zip` — flashable zip (recommended; flash via custom Recovery or KSU)
@@ -84,7 +84,7 @@ A commit is a hash string representing the state of a repository at a certain po
 **How to get a commit hash?**
 
 - SUSFS: [susfs4ksu](https://gitlab.com/simonpunk/susfs4ksu) (GitLab → Repository → Commits)
-- SukiSU-Nova: [SukiSU-Nova](https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/commits/branch/main) (上游自建 Forgejo 的提交历史)
+- SukiSU-Nova: [SukiSU-Nova](https://codeberg.org/ShirkNeko/SukiSU/commits/branch/main)（Codeberg 镜像的提交历史）
 
 ## 🛠️ Recommended After Installation
 ### 🔧 Xposed Modules

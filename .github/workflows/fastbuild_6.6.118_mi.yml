@@ -443,7 +443,7 @@ jobs:
             # 改为把内核侧版本来源 REPO_BRANCH 改写为该提交
             if [ -n "$KSU_PIN" ]; then
               if ! git fetch -q origin "$KSU_PIN" 2>/dev/null; then
-                # 上游 Forgejo 不允许按未取到的 SHA 直接 fetch，整仓补一次分支与标签
+                # 上游不允许按未取到的提交直接 fetch，整仓补一次分支与标签
                 git fetch -q origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' 2>/dev/null || true
               fi
               if ! git cat-file -e "$KSU_PIN^{commit}" 2>/dev/null; then

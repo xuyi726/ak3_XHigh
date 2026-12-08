@@ -55,8 +55,10 @@ count_commits() {
     echo "无法统计 $REF 的提交数（浅克隆且缺少 REPO_OWNER/REPO_NAME）" >&2
     return 1
   fi
-  case "$owner/$name" in
-    shirkneko/SukiSU) api="https://git.zako.shirkneko.top:20004/api/v1/repos/$owner/$name" ;;
+  # SukiSU-Nova 的源码在 Codeberg（2026-12-08 起），提交总数看 X-Total-Count；
+  # 仓库名大小写随镜像提交变化，统一按小写匹配。
+  case "$(printf '%s/%s' "$owner" "$name" | tr '[:upper:]' '[:lower:]')" in
+    shirkneko/sukisu) api="https://codeberg.org/api/v1/repos/ShirkNeko/SukiSU" ;;
     *)                api="https://api.github.com/repos/$owner/$name" ;;
   esac
   headers=$(curl -s -D - -o /dev/null --max-time 20 -H "Accept: application/vnd.github+json" \

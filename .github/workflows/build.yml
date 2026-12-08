@@ -299,7 +299,7 @@ jobs:
 
           echo "准备补丁资源..."
           clone_with_retry https://github.com/WildKernels/kernel_patches.git kernel_patches
-          clone_with_retry https://git.zako.shirkneko.top:20004/shirkneko/SukiSU_Patch.git SukiSU_patch
+          clone_with_retry https://codeberg.org/ShirkNeko/SukiSU_Patch.git SukiSU_patch
           echo "使用当前仓库补丁目录: $ZZH_PATCHES"
           clone_with_retry https://github.com/Numbersf/Action-Build.git Action-Build --depth=1
 
@@ -506,7 +506,7 @@ jobs:
                 echo "SukiSU-Nova 使用自定义提交（$BRANCH），跳过管理器版本对齐"
               elif [ -n "$KSU_COMMIT" ]; then
                 if ! git -C KernelSU fetch origin "$KSU_COMMIT" 2>/dev/null; then
-                  # 上游 Forgejo 不允许按未取到的 SHA 直接 fetch，整仓补一次分支与标签
+                  # 上游不允许按未取到的提交直接 fetch，整仓补一次分支与标签
                   git -C KernelSU fetch -q origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' 2>/dev/null || true
                 fi
                 if ! git -C KernelSU cat-file -e "$KSU_COMMIT^{commit}" 2>/dev/null; then

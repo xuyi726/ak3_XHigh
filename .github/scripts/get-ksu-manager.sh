@@ -12,14 +12,17 @@ set -e
 
 VARIANT="${KSU_VARIANT:-}"
 
-# SukiSU-Nova 的上游是自建 Forgejo（git.zako.shirkneko.top/shirkneko/SukiSU）：
-# 改名、版本公式与管理器构建都只在那里更新；GitHub 上的 SukiSU-Nova/SukiSU-Nova
-# 停在改名前的镜像，提交历史也是另一套，按它算出来的版本会整体偏高（40xxx）。
+# SukiSU-Nova 的源码仓库 2026-12-08 起在 Codeberg（codeberg.org/ShirkNeko/SukiSU）：
+# main/builtin 与版本公式都在那里；GitHub 上的 SukiSU-Nova/SukiSU-Nova 停在改名前的
+# 镜像，提交历史是另一套，按它算出来的版本会整体偏高（40xxx）。旧自建 Forgejo
+# （git.zako.shirkneko.top:20004）只剩历史用途，只在兜底路径里还会用到。
 case "$VARIANT" in
   "SukiSU-Nova")
-    REPO="shirkneko/SukiSU";           EXPECTED_BRANCH="main"
-    API_BASE="https://git.zako.shirkneko.top:20004/api/v1/repos/shirkneko/SukiSU"
-    GIT_URL="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
+    REPO="ShirkNeko/SukiSU";           EXPECTED_BRANCH="main"
+    API_BASE="https://codeberg.org/api/v1/repos/ShirkNeko/SukiSU"
+    GIT_URL="https://codeberg.org/ShirkNeko/SukiSU.git"
+    # 旧自建 Forgejo：Codeberg 不跑 Actions，只有兜底路径还用它
+    LEGACY_API="https://git.zako.shirkneko.top:20004/api/v1/repos/shirkneko/SukiSU"
     ;;
   "BakaSU")
     REPO="Baka-SU/BakaSU";             EXPECTED_BRANCH="main"
@@ -100,7 +103,7 @@ mkdir -p manager-artifacts
 # 出现管理器 35112 / 产物 35113 这种错位）。
 if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${MANAGER_SOURCE:-ci}" = "release" ] \
   && [ "${PIN_MODE:-pin}" != "head" ] && [ -z "${REL_APK_URL:-}" ]; then
-  echo "::notice title=正式版管理器回退::Release $REL_TAG 没有可下载的 Forgejo APK，管理器改用最新测试版，内核按该测试版构建提交对齐"
+  echo "::notice title=正式版管理器回退::Release $REL_TAG 没有可下载的 APK 附件，管理器改用最新测试版，内核按该测试版构建提交对齐"
   MANAGER_SOURCE=ci
   CHANNEL_KIND=latest
   PIN_MODE=head
@@ -229,13 +232,13 @@ if [ "$VARIANT" == "FinaSU" ] && [ "${PIN_MODE:-pin}" != "head" ]; then
 fi
 
 # ---------- 最新通道：官方 CI 构建的管理器（BakaSU / FinaSU） ----------
-# SukiSU-Nova 在上面单独处理（Codeberg Release / 上游 Forgejo 产物）；这里只处理仍托管在
+# SukiSU-Nova 在上面单独处理（Codeberg 发布 / 旧 Forgejo 产物兜底）；这里只处理仍托管在
 # GitHub 的两种变体，直接取官方 CI 产出的管理器包，并按该构建提交锁定内核。
 # ---------- SukiSU-Nova 最新通道：Codeberg 的 manager-ci Release ----------
-# 上游发行仓库已迁到 codeberg.org/zako_nya/SukiSU（源码仓库仍在 Forgejo）：
+# 发行仓库在 codeberg.org/zako_nya/SukiSU（与源码仓库 ShirkNeko/SukiSU 同属 Codeberg）：
 # manager-ci 是滚动 Release，APK 作为附件发布，body 里记录构建提交与分支。
 # 正式版没有 APK 时也会走到这里，按 manager-ci 的构建提交锁定内核。
-# 取不到再退回 Forgejo 上未过期的 Actions 产物。
+# Codeberg 取不到时再退回旧自建 Forgejo 上未过期的 Actions 产物（兜底）。
 if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${PIN_MODE:-pin}" = "head" ]; then
   CB_API="https://codeberg.org/api/v1/repos/zako_nya/SukiSU"
   CB_REL=$(curl -s --fail --max-time 30 "$CB_API/releases/tags/manager-ci" 2>/dev/null || true)
@@ -285,24 +288,24 @@ if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${PIN_MODE:-pin}" = "head" ]; then
             exit 0
           fi
         fi
-        echo "::warning::Codeberg 管理器文件名无法解析版本（$(basename "$CB_NAME")），改用 Forgejo 产物"
+        echo "::warning::Codeberg 管理器文件名无法解析版本（$(basename "$CB_NAME")），改用旧 Forgejo 产物兜底"
       else
-        echo "::warning::从 Codeberg 下载管理器失败（$CB_NAME），改用 Forgejo 产物"
+        echo "::warning::从 Codeberg 下载管理器失败（$CB_NAME），改用旧 Forgejo 产物兜底"
       fi
       rm -rf manager-artifacts
     else
-      echo "::warning::Codeberg manager-ci Release 里没有可用 APK，改用 Forgejo 产物"
+      echo "::warning::Codeberg manager-ci Release 里没有可用 APK，改用旧 Forgejo 产物兜底"
     fi
   else
-    echo "::warning::无法读取 Codeberg 的 manager-ci Release，改用 Forgejo 产物"
+    echo "::warning::无法读取 Codeberg 的 manager-ci Release，改用旧 Forgejo 产物兜底"
   fi
 
-  ART_ROW=$(curl -s --fail --max-time 30 "$API_BASE/actions/artifacts?limit=50" 2>/dev/null | jq -r '
+  ART_ROW=$(curl -s --fail --max-time 30 "$LEGACY_API/actions/artifacts?limit=50" 2>/dev/null | jq -r '
       [ .[] | select(.name == "sukisu-manager" and (.expired | not)) ]
       | sort_by(.created_at) | reverse | .[0]
       | if . then [ .id, .run_id, .created_at, .archive_download_url ] | @tsv else empty end' 2>/dev/null || true)
   if [ -z "$ART_ROW" ]; then
-    echo "::error::上游 Forgejo 暂无未过期的 sukisu-manager 产物（Actions 仅保留 7 天），无法取得测试版管理器"
+    echo "::error::Codeberg 与旧 Forgejo 都没有可用的测试版管理器（旧 Forgejo 的 Actions 产物只保留 7 天）"
     echo "ksuCommit=" >> $GITHUB_OUTPUT
     exit 1
   fi
@@ -331,7 +334,7 @@ if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${PIN_MODE:-pin}" = "head" ]; then
     exit 1
   fi
 
-  RUN_JSON=$(curl -s --fail --max-time 30 "$API_BASE/actions/runs/$ART_RUN" 2>/dev/null || true)
+  RUN_JSON=$(curl -s --fail --max-time 30 "$LEGACY_API/actions/runs/$ART_RUN" 2>/dev/null || true)
   MANAGER_HEAD_SHA=$(printf '%s' "$RUN_JSON" | jq -r '.commit_sha // empty')
   ART_BRANCH=$(printf '%s' "$RUN_JSON" | jq -r '.prettyref // empty')
   if [ -n "$ART_BRANCH" ] && [ "$ART_BRANCH" != "$EXPECTED_BRANCH" ]; then
@@ -361,7 +364,7 @@ if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${PIN_MODE:-pin}" = "head" ]; then
   CI_VERSION=$(curl -s --fail --max-time 20 "$API_BASE/releases/tags/manager-ci" 2>/dev/null \
     | jq -r '.name // empty' | grep -oE '[0-9]{4,}' | tail -n 1 || true)
   if [ -n "$CI_VERSION" ] && [ "$CI_VERSION" -gt "$MANAGER_VERSION" ] 2>/dev/null; then
-    echo "::warning title=SukiSU-Nova 最新通道::上游滚动测试版已是 $CI_VERSION（只发布在 Codeberg，需登录），本次能匿名取到的是 $MANAGER_VERSION"
+    echo "::warning title=SukiSU-Nova 最新通道::Codeberg 上滚动测试版已是 $CI_VERSION，本次取到的产物版本是 $MANAGER_VERSION"
   fi
   if [ -n "$HEAD_VERSION" ] && [ "$HEAD_VERSION" != "$MANAGER_VERSION" ]; then
     echo "::warning title=SukiSU-Nova 最新通道::管理器构建 ${MANAGER_HEAD_SHA:0:8} 早于 $EXPECTED_BRANCH HEAD（HEAD 版本 $HEAD_VERSION），本次锁定该构建提交"

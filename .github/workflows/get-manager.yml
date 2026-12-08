@@ -201,7 +201,7 @@ jobs:
               echo "命中 KernelSU 仓库缓存，增量抓取最新提交"
               git -C KernelSU fetch -q origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
             else
-              git clone --filter=blob:none --no-checkout https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git KernelSU
+              git clone --filter=blob:none --no-checkout https://codeberg.org/ShirkNeko/SukiSU.git KernelSU
             fi
           elif [ "${{ inputs.kernelsu_variant }}" == "BakaSU" ]; then
             echo "This is the BakaSU variant"
@@ -260,15 +260,15 @@ jobs:
           esac
           echo "构建通道: $CHANNEL_RAW -> $CHANNEL_KIND (pin_mode=$PIN_MODE)"
 
-          # 上游仓库：SukiSU-Nova 已迁到自建 Forgejo（git.zako.shirkneko.top），
-          # 版本公式、管理器 versionCode 与发布都只在这个仓库更新；GitHub 上的
-          # SukiSU-Nova/SukiSU-Nova 只是停在改名前的镜像，版本号会整体偏高。
+          # 上游仓库：SukiSU-Nova 的源码 2026-12-08 起在 Codeberg（codeberg.org/ShirkNeko/SukiSU），
+          # 版本公式与管理器 versionCode 都在那里更新；GitHub 上的 SukiSU-Nova/SukiSU-Nova
+          # 只是停在改名前的镜像，版本号会整体偏高。旧自建 Forgejo 仅兜底用。
           case "${{ inputs.kernelsu_variant }}" in
             "SukiSU-Nova")
-              REPO="shirkneko/SukiSU"
+              REPO="ShirkNeko/SukiSU"
               PREF="universal"
-              API_BASE="https://git.zako.shirkneko.top:20004/api/v1/repos/shirkneko/SukiSU"
-              GIT_URL="https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git"
+              API_BASE="https://codeberg.org/api/v1/repos/ShirkNeko/SukiSU"
+              GIT_URL="https://codeberg.org/ShirkNeko/SukiSU.git"
               AUTH_HEADER=""
               ;;
             "BakaSU")
@@ -297,7 +297,7 @@ jobs:
 
           if [ "$CHANNEL_KIND" != "release" ]; then
             # SukiSU-Nova 的测试版管理器来源：Codeberg 的 manager-ci Release（APK 附件），
-            # 取不到再退回上游 Forgejo Actions 产物（只保留 7 天）。
+            # 取不到再退回旧自建 Forgejo 的 Actions 产物（兜底，只保留 7 天）。
             CB_CODE=000
             if [ "${{ inputs.kernelsu_variant }}" = "SukiSU-Nova" ]; then
               # 发行仓库已迁到 codeberg.org/zako_nya/SukiSU；这里探一下可达性，留给后面的回退判断。
@@ -312,10 +312,10 @@ jobs:
             fi
             # 两者都拿不到时退回正式版 Release，避免本次构建没有管理器。
             if [ "${{ inputs.kernelsu_variant }}" = "SukiSU-Nova" ] && [ "${CB_CODE:-000}" != "200" ]; then
-              ART_COUNT=$(curl -s --fail --max-time 30 "$API_BASE/actions/artifacts?limit=50" 2>/dev/null \
+              ART_COUNT=$(curl -s --fail --max-time 30 "https://git.zako.shirkneko.top:20004/api/v1/repos/shirkneko/SukiSU/actions/artifacts?limit=50" 2>/dev/null \
                 | jq "[ .[] | select(.name == \"sukisu-manager\" and (.expired | not)) ] | length" 2>/dev/null || echo 0)
               if [ "${ART_COUNT:-0}" -eq 0 ]; then
-                echo "::warning title=最新通道回退::Codeberg 与上游 Forgejo 都没有可用的测试版管理器，本次改用正式版 Release"
+                echo "::warning title=最新通道回退::Codeberg 与旧 Forgejo 都没有可用的测试版管理器，本次改用正式版 Release"
                 CHANNEL_KIND="release"; PIN_MODE="pin"
                 echo "CHANNEL_KIND=$CHANNEL_KIND" >> "$GITHUB_ENV"
                 echo "PIN_MODE=$PIN_MODE" >> "$GITHUB_ENV"
@@ -346,7 +346,7 @@ jobs:
           # 选择规则：
           #   1) 跳过草稿与滚动发布标签（manager-ci / nightly / latest 等，其内容始终是最新 CI 产物）
           #   2) APK 排除 debug / spoofed；SukiSU-Nova 的发行物在 Codeberg，正式版不带 APK 时走最新通道，
-          #      没有 Forgejo 附件也必须保留，否则会把旧的有附件 Release 当成最新正式版
+          #      发行物在 Codeberg、正式版通常不带 APK，这类 Release 也必须保留，否则会把旧的有附件 Release 当成最新正式版
           #   3) 只接受正式版（prerelease=false）：rc / beta 等预发布属于"最新"范畴，正式通道不取
           #   4) ABI 偏好：BakaSU 取 arm64-v8a，其余优先 universal
           PICK=""
@@ -424,7 +424,7 @@ jobs:
           if [ "$REL_PRE" = "true" ]; then
             echo "::notice::上游无正式版，选用最新预发布版 $REL_TAG"
           fi
-          echo "正式通道：Release $REL_TAG (${REL_COMMIT:0:8})，管理器 ${REL_APK_NAME:-无 Forgejo 附件，仅锁定对应内核提交}"
+          echo "正式通道：Release $REL_TAG (${REL_COMMIT:0:8})，管理器 ${REL_APK_NAME:-无 APK 附件，仅锁定对应内核提交}"
 
       - name: 添加 KernelSU
         id: add_KSU

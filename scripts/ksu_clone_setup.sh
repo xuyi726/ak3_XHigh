@@ -15,12 +15,17 @@
 # 用法：ksu_clone_setup.sh <KernelSU 目录> <-s 分支 | 分支>
 #   兼容 setup.sh 的 "-s builtin" 写法；分支不是 builtin/main/master 时
 #   （自定义提交）只做克隆，检出仍交给 setup.sh。
+#
+# 2026-12-08：上游把源码仓库搬到 Codeberg（codeberg.org/ShirkNeko/SukiSU，
+# main 与 builtin 都在，提交数各比旧自建 Forgejo 多一笔镜像提交）。旧地址
+# git.zako.shirkneko.top:20004 / git.shirkneko.top 只留作历史，这里默认只用
+# Codeberg，取不到就报错，不再静默换源。
 set -uo pipefail
 
 DIR=${1:?缺少 KernelSU 目录}
 SPEC=${2:?缺少分支}
-REPO=${KSU_REPO:-https://git.zako.shirkneko.top:20004/shirkneko/SukiSU.git}
-SETUP_URL=${KSU_SETUP_URL:-https://git.zako.shirkneko.top:20004/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh}
+REPO=${KSU_REPO:-https://codeberg.org/ShirkNeko/SukiSU.git}
+SETUP_URL=${KSU_SETUP_URL:-https://codeberg.org/ShirkNeko/SukiSU/raw/branch/main/kernel/setup.sh}
 BRANCH=${SPEC#-s}
 BRANCH=$(printf '%s' "$BRANCH" | tr -d '[:space:]')
 
