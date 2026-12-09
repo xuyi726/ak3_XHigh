@@ -1348,7 +1348,8 @@ susfs_priority_uid_filter_guard_compat
 # 有没有 const char *p;（有的内核在 kallsyms.c 上做过本地改造，直接补在函数头
 # 会重复定义），也不改动数组内容与过滤逻辑。声明类型要跟数组元素一致
 # （const char * const *），否则 p 会退化成 const char *、*p 变成 char。
-# 上游以后自己补上声明、if 行带 { 时不再命中，自动跳过。
+# 上游以后自己补上声明、if 行带 { 时不再命中，自动跳过：声明检查放在最前，
+# 上游 2026-12 已自带 const char * const *p; 且比较改成 strcmp，不能按旧写法告警。
 susfs_kallsyms_hide_prefix_compat() {
   local f="$KERNEL_ROOT/common/scripts/kallsyms.c"
   if [[ ! -f "$f" ]]; then
@@ -1359,6 +1360,10 @@ susfs_kallsyms_hide_prefix_compat() {
     echo "SUSFS kallsyms 隐藏符号步骤：补丁里没有隐藏符号表，跳过"
     return 0
   fi
+  if grep -qE '^[[:space:]]*const char \* const \*p;' "$f"; then
+    echo "SUSFS kallsyms 隐藏符号步骤：上游已带 p 声明（或已补过），跳过"
+    return 0
+  fi
   if ! grep -qE '^[[:space:]]*if \(ksu_susfs_symbol_hide\)[[:space:]]*$' "$f"; then
     echo "SUSFS kallsyms 隐藏符号步骤：过滤循环已带作用域（或已补声明），跳过"
     return 0
@@ -1366,7 +1371,7 @@ susfs_kallsyms_hide_prefix_compat() {
   echo "SUSFS kallsyms 隐藏符号步骤：为 is_ignored_symbol() 的过滤循环补 p 声明"
   if ! perl -0777 -i -pe '
     my $nl = /\r\n/ ? "\r\n" : "\n";
-    my $n = ($_ =~ s{^([ \t]*)if\s*\(ksu_susfs_symbol_hide\)\r?\n\1\tfor\s*\(\s*p\s*=\s*ksu_susfs_prefixes;\s*\*p;\s*p\+\+\s*\)\r?\n(\1\t\tif\s*\(\s*!strncmp\(name,\s*\*p,\s*strlen\(\*p\)\)\s*\)\r?\n\1\t\t\treturn true;\r?\n)}{${1}if (ksu_susfs_symbol_hide) {${nl}${1}\tconst char * const *p;${nl}${nl}${1}\tfor (p = ksu_susfs_prefixes; *p; p++)${nl}${2}${1}}${nl}}ms);
+    my $n = ($_ =~ s{^([ \t]*)if\s*\(ksu_susfs_symbol_hide\)\r?\n\1\tfor\s*\(\s*p\s*=\s*ksu_susfs_prefixes;\s*\*p;\s*p\+\+\s*\)\r?\n(\1\t\tif\s*\(\s*!(?:strncmp\(name,\s*\*p,\s*strlen\(\*p\)\)|strcmp\(name,\s*\*p\))\s*\)\r?\n\1\t\t\treturn true;\r?\n)}{${1}if (ksu_susfs_symbol_hide) {${nl}${1}\tconst char * const *p;${nl}${nl}${1}\tfor (p = ksu_susfs_prefixes; *p; p++)${nl}${2}${1}}${nl}}ms);
     die "kallsyms.c 隐藏符号过滤循环结构不匹配（n=$n）\n" unless $n == 1;
   ' "$f"; then
     echo "::warning title=SUSFS kallsyms::隐藏符号过滤循环结构不匹配，未改动（上游写法可能已变，请人工核对）"
