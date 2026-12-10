@@ -752,6 +752,10 @@ jobs:
               esac
             fi
           fi
+          # 启用 NoMount 时包名在内核版本后追加标记（CONFIG 只在本步骤内改名，不影响目录与 env）
+          if [ "${{ inputs.use_nomount }}" = "true" ]; then
+            CONFIG="${CONFIG}NoMount"
+          fi
           if [ -n "$KSU_VERSION" ]; then
             AK3_NAME="${{ inputs.ksu_variant }}-${KSU_VERSION}-${CONFIG}"
           else

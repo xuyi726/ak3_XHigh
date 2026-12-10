@@ -499,6 +499,10 @@ jobs:
             KSU_TYPENAME="none"
           fi
           CONFIG="${{ env.ANDROID_VERSION }}-${{ env.KERNEL_VERSION }}.${SUB_VERSION%_gki}"
+          # 启用 NoMount 且有内置 KSU 时，包名在内核版本后追加 NoMount 标记
+          if [[ "${{ inputs.use_nomount }}" == "true" && "${{ inputs.ksu_type }}" != "none" ]]; then
+            CONFIG="${CONFIG}NoMount"
+          fi
           if [[ -n "${KSUVER:-}" ]]; then
             AK3_NAME="${KSU_TYPENAME}-${KSUVER}-${CONFIG}"
           else
