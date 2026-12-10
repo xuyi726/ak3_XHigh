@@ -53,6 +53,11 @@ on:
         required: false
         type: boolean
         default: false
+      use_nomount:
+        description: "NoMount 挂载元模块开关（仅用于构建总结展示）"
+        required: false
+        type: boolean
+        default: false
       summary_profile:
         description: "构建总结档案：kernel=通用内核工作流；fastbuild=6.12.69 快速构建；mi15=小米系专用 6.6.118（选项集各异）"
         required: false
@@ -533,6 +538,11 @@ jobs:
             *)         KPM_ROW="✅ 开启" ;;
           esac
 
+          if [ "${{ inputs.use_nomount }}" = "true" ]; then
+            NOMOUNT_ROW="✅ 启用（CONFIG_NOMOUNT=y）"
+          else
+            NOMOUNT_ROW="➖ 关闭"
+          fi
           VER_ROW="${{ inputs.version }}"
           [ -n "$VER_ROW" ] || VER_ROW="默认"
           TIME_ROW="${{ inputs.build_time }}"
@@ -596,6 +606,7 @@ jobs:
               echo "| ADIOS IO 调度器 | $(flag "${{ inputs.use_adios }}") |"
               echo "| Re-Kernel | $(flag "${{ inputs.use_rekernel }}") |"
               echo "| 内核级基带保护 | $(flag "${{ inputs.use_bbg }}") |"
+              echo "| NoMount 挂载元模块 | $NOMOUNT_ROW |"
               echo "| ccache 缓存更新 | $(flag "${{ inputs.ccache_update }}") |"
               echo "| ccache 调试日志 | $(flag "${{ inputs.ccache_debug }}") |"
               echo "| 内核后缀 | $SUFFIX_ROW |"
@@ -609,6 +620,7 @@ jobs:
               echo "| BBR 算法 | $BBR_ROW |"
               echo "| 网络功能拓展 | $(flag "${{ inputs.use_net_enhance }}") |"
               echo "| 内核级基带保护 | $(flag "${{ inputs.use_bbg }}") |"
+              echo "| NoMount 挂载元模块 | $NOMOUNT_ROW |"
               echo "| ccache 缓存更新 | $(flag "${{ inputs.ccache_update }}") |"
               echo "| ccache 调试日志 | $(flag "${{ inputs.ccache_debug }}") |"
               echo "| 内核后缀 | $SUFFIX_ROW |"
@@ -621,6 +633,7 @@ jobs:
               echo "| 网络增强 | $(flag "${{ inputs.use_net_enhance }}") |"
               echo "| Re-Kernel 驱动 | $(flag "${{ inputs.use_rekernel }}") |"
               echo "| KPM | $KPM_ROW |"
+              echo "| NoMount 挂载元模块 | $NOMOUNT_ROW |"
               echo "| \`CVE-2026-43499\` 修复 | $(flag "${{ inputs.cve_2026_43499_patch }}") |"
               echo "| 产物上传模式 | ${{ inputs.artifact_upload_mode }} |"
               echo "| 自定义版本名 | ${VER_ROW} |"

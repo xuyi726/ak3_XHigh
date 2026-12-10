@@ -65,6 +65,11 @@ on:
         default: ""
 
       # ==================== 功能开关 ====================
+      use_nomount:
+        description: "启用 NoMount挂载元模块"
+        required: false
+        type: boolean
+        default: false
       a17_compat:
         description: "启用 支持android17系统"
         required: false
@@ -809,6 +814,10 @@ jobs:
 
       - name: 备份基准 defconfig
         run: cp "$DEFCONFIG" "$DEFCONFIG.orig"
+
+      - name: 集成 NoMount 挂载元模块
+        if: inputs.use_nomount
+        run: KERNEL_ROOT="$KERNEL_ROOT" DEFCONFIG="$DEFCONFIG" bash "$GITHUB_WORKSPACE/scripts/nomount_setup.sh"
 
       - name: 集成 Droidspaces 支持
         if: inputs.droidspaces != 'off'

@@ -278,6 +278,11 @@ on:
         required: true
         type: boolean
         default: false
+      use_nomount:
+        description: "启用 NoMount挂载元模块"
+        required: false
+        type: boolean
+        default: false
       a17_compat:
         description: "启用 支持android17系统"
         required: false
@@ -414,6 +419,7 @@ jobs:
       use_zram: ${{ inputs.use_zram }}
 
       a17_compat: ${{ inputs.a17_compat }}
+      use_nomount: ${{ inputs.use_nomount }}
 
       use_bbg: ${{ inputs.use_bbg }}
       use_net_enhance: ${{ inputs.use_net_enhance }}
@@ -441,6 +447,7 @@ jobs:
       cve_2026_43499_patch: ${{ inputs.cve_2026_43499_patch }}
       droidspaces: ${{ inputs.droidspaces || 'off' }}
       droidspaces_ntsync: ${{ inputs.droidspaces_ntsync || false }}
+      use_nomount: ${{ inputs.use_nomount }}
       artifact_upload_mode: ${{ inputs.artifact_upload_mode }}
       version: ${{ inputs.version || '' }}
       build_time: ${{ inputs.build_time || '' }}

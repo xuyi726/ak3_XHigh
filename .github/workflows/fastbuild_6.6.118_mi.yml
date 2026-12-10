@@ -84,6 +84,11 @@ on:
         required: true
         type: boolean
         default: 'true'
+      use_nomount:
+        description: '启用 NoMount挂载元模块(需内置KernelSU; 无内置KSU时自动跳过)'
+        required: true
+        type: boolean
+        default: 'false'
       ccache_update:
         description: '启用 更新ccache缓存(将本次编译生成的ccache缓存覆盖至仓库缓存，在更改编译配置、源码或需要刷新缓存时开启)'
         required: true
@@ -130,6 +135,7 @@ jobs:
       use_net_enhance: ${{ inputs.better_net }}
       use_kpm: ${{ inputs.kpm_enable && 'enabled (开启)' || 'disabled (关闭)' }}
       bbr_mode: ${{ inputs.bbr_enable }}
+      use_nomount: ${{ inputs.use_nomount }}
       ccache_update: ${{ inputs.ccache_update }}
       ccache_debug: ${{ inputs.ccache_debug }}
       kernel_suffix: ${{ inputs.kernel_suffix }}
@@ -631,6 +637,14 @@ jobs:
           # 不覆盖 CONFIG_HEADERS_INSTALL：AOSP gki_defconfig 已自带 =y，prepare 阶段会把 UAPI 头装到 out/usr/include；
           # FinaSU/SukiSU 的 preinit（含 FinaSU Inline 后端）依赖该头，缺头会关闭 preinit 导致链接报未定义符号
           # （此前写成 =n 正是 6.6.118 首次构建失败的原因）
+
+      - name: 集成 NoMount 挂载元模块
+        # 无内置 KernelSU 时元模块没有作用对象，开关打开也一并跳过
+        if: inputs.use_nomount && inputs.ksu_type != 'none'
+        run: |
+          KERNEL_ROOT="$GITHUB_WORKSPACE/kernel_workspace" \
+          DEFCONFIG="$GITHUB_WORKSPACE/kernel_workspace/common/arch/arm64/configs/gki_defconfig" \
+            bash "$GITHUB_WORKSPACE/scripts/nomount_setup.sh"
 
       - name: 启用网络功能增强优化配置
         if: inputs.better_net
