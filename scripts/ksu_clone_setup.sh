@@ -65,13 +65,37 @@ case "$BRANCH" in
   builtin|main|master) want=$BRANCH ;;
 esac
 
-checkout_want() {
-  local attempt cur
-  [ -n "$want" ] || return 0
-  cur=$(git -C "$DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-  [ "$cur" = "$want" ] && return 0
+sync_remote() {
+  local attempt
   for attempt in 1 2 3 4 5; do
-    if git -C "$DIR" fetch -q origin "$want" && git -C "$DIR" checkout -q "$want"; then
+    # 上游会 force-push（builtin 被重写过），必须 --prune --force 才拿到新 tip
+    if git -C "$DIR" fetch -q --prune --force origin         '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'; then
+      return 0
+    fi
+    echo "::warning::拉取 KernelSU 分支失败（第 ${attempt}/5 次），$((attempt * 5)) 秒后重试"
+    sleep $((attempt * 5))
+  done
+  return 1
+}
+
+checkout_want() {
+  local attempt
+  [ -n "$want" ] || return 0
+  for attempt in 1 2 3 4 5; do
+    # 关键：即使已经在 want 分支上也要把本地分支重置到远端 tip。
+    # actions/cache 恢复的仓库可能停在上游 force-push 之前的旧提交（甚至带着
+    # 一条本地提交），以前这里见「已在目标分支」就直接 return，于是整轮构建
+    # 用的还是旧代码——运行 48980406578 就是这样：builtin 停在 UAPI 6 的旧布局，
+    # 后面的 UAPI 同步按新布局找锚点直接失败。
+    if sync_remote       && git -C "$DIR" rev-parse -q --verify "refs/remotes/origin/$want" >/dev/null       && git -C "$DIR" reset --hard -q       && git -C "$DIR" clean -fdxq       && git -C "$DIR" checkout -q -B "$want" "origin/$want"; then
+      # 顺带把 main/master 也对齐，免得 setup.sh 里的 git pull 因分叉直接 fatal
+      local b
+      for b in main master; do
+        if git -C "$DIR" rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null 2>&1; then
+          git -C "$DIR" branch -f "$b" "origin/$b" >/dev/null 2>&1 || true
+        fi
+      done
+      git -C "$DIR" config pull.rebase false >/dev/null 2>&1 || true
       return 0
     fi
     echo "::warning::检出 KernelSU $want 失败（第 ${attempt}/5 次），$((attempt * 5)) 秒后重试"
@@ -120,22 +144,30 @@ run_setup || { echo "::error::KernelSU setup.sh 执行失败（$BRANCH）"; exit
 # 这里复核分支，必要时重试；最后仍不对就报错，别让错误分支流到补丁阶段
 if [ -n "$want" ]; then
   cur=$(git -C "$DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
-  if [ "$cur" != "$want" ]; then
-    echo "::warning::setup.sh 结束时 KernelSU 在 $cur（期望 $want），重试检出"
+  cur_sha=$(git -C "$DIR" rev-parse HEAD 2>/dev/null || true)
+  tgt_sha=$(git -C "$DIR" rev-parse "refs/remotes/origin/$want" 2>/dev/null || true)
+  if [ "$cur" != "$want" ] || { [ -n "$tgt_sha" ] && [ "$cur_sha" != "$tgt_sha" ]; }; then
+    echo "::warning::setup.sh 结束时 KernelSU 在 $cur@${cur_sha:0:9}（期望 $want@${tgt_sha:0:9}），重试检出"
     if ! checkout_want; then
       echo "::warning::仍无法检出 $want，改为完整克隆兜底"
       clone_full || { echo "::error::无法完整克隆 SukiSU：$REPO"; exit 1; }
       prepare_tree
       checkout_want || { echo "::error::KernelSU 无法检出到 $want 分支"; exit 1; }
-      run_setup || { echo "::error::KernelSU setup.sh 执行失败（$BRANCH，完整克隆后重试）"; exit 1; }
     fi
+    run_setup || { echo "::error::KernelSU setup.sh 执行失败（$BRANCH，重新检出后重试）"; exit 1; }
+    cur=$(git -C "$DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
+    cur_sha=$(git -C "$DIR" rev-parse HEAD 2>/dev/null || true)
+    tgt_sha=$(git -C "$DIR" rev-parse "refs/remotes/origin/$want" 2>/dev/null || true)
   fi
-  cur=$(git -C "$DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)
   if [ "$cur" != "$want" ]; then
     echo "::error::KernelSU 最终分支为 $cur，期望 $want（SUSFS 新版接口依赖该分支）"
     exit 1
   fi
-  echo "KernelSU 分支: $cur"
+  if [ -n "$tgt_sha" ] && [ "$cur_sha" != "$tgt_sha" ]; then
+    echo "::error::KernelSU 停在旧提交 ${cur_sha:0:9}，远端 $want 已是 ${tgt_sha:0:9}（缓存仓库未同步）"
+    exit 1
+  fi
+  echo "KernelSU 分支: $cur@${cur_sha:0:9}"
 fi
 
 if [ ! -e common/drivers/kernelsu ] && [ ! -e drivers/kernelsu ]; then

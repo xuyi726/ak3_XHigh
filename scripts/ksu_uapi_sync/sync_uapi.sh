@@ -80,7 +80,8 @@ uapi = open(uapi_path, encoding="utf-8", errors="surrogateescape").read()
 main = open(main_path, encoding="utf-8", errors="surrogateescape").read()
 
 def read_num(text, name):
-    m = re.search(re.escape(name) + r"[^0-9]*(\d+)", text)
+    # 只看同一行，避免被注释/结构体里的同名串串到下一个数字
+    m = re.search(re.escape(name) + r"[^\n0-9]*(\d+)", text)
     return int(m.group(1)) if m else None
 
 main_ver = read_num(main, "KERNEL_SU_UAPI_VERSION")
@@ -91,27 +92,32 @@ if not main_ver:
 
 changed = []
 
-# 1) 按官方值移植 builtin 缺失的常量（含抬升后的 KERNEL_SU_UAPI_VERSION、
-#    EVENT_*、KSU_GET_INFO_FLAG_*、新 ioctl 常量、KSU_LOOKUP_SYMBOLS_MAX 等）。
-#    声明形式跟随 builtin 现有的 DECLARE 宏（非 BINDGEN 下展开为 enum，
-#    是编译期常量，dispatch.c 的 static 处理表才能引用；main 的 static const
-#    形式在 builtin 的 static 初始化器上下文会报
-#    "initializer element is not a compile-time constant"）。
-#    逐常量移植而非整文件替换：builtin 头还有独立演化内容
-#    （DECLARE 宏、__user 注记的 ksu_kpm_cmd 等），整替换会互相覆盖。
+# 常量声明风格跟着目标文件走（2026-12 起上游 builtin 与 main 都改用 #define，
+# 更早的检出用 DECLARE(...) 或 static const；三种都要能写回去，否则移植出来的
+# 常量在目标布局里不是编译期常量，或者直接语法不通）
+if re.search(r"^#define\s+KERNEL_SU_UAPI_VERSION\b", uapi, re.M):
+    style = "define"
+elif "#define DECLARE" in uapi:
+    style = "declare"
+elif re.search(r"^static const __u32 KERNEL_SU_UAPI_VERSION\b", uapi, re.M):
+    style = "const"
+elif re.search(r"^#define\s+KSU_[A-Z0-9_]+\b", uapi, re.M):
+    style = "define"
+else:
+    style = "const"
+
 def parse_decls(text):
     decls = {}
+    for m in re.finditer(r"^#define\s+(\w+)\s+([^\n]+?)\s*$", text, re.M):
+        decls.setdefault(m.group(1), (None, m.group(2)))
     for m in re.finditer(r"^static const (\w[\w\s\*]*?)\b(\w+)\s*=\s*([^;\n]+);", text, re.M):
         decls.setdefault(m.group(2), (m.group(1), m.group(3)))
     return decls
 
 main_decls = parse_decls(main)
-has_declare = "#define DECLARE" in uapi
 
-# 2) 移植 builtin 缺失的 struct 定义（如 ksu_lookup_symbols_cmd /
-#    ksu_set_spoof_version_cmd）。struct 必须先于引用它的 _IOW 常量声明，
-#    且插入点需在 include guard 内（supercall.h 会被 ksu.c / dynamic_manager.c
-#    多次 include，文件尾 #endif 之外的内容每次 include 都会重复定义）。
+# 移植 builtin 缺失的 struct（必须先于引用它的 _IOW 常量声明，且落在 include
+# guard 内，否则 supercall.h 多次 include 会重复定义）
 struct_re = re.compile(r"^struct (\w+) \{(?:[^{}])*?\};", re.M | re.S)
 main_structs = []
 for m in struct_re.finditer(main):
@@ -120,43 +126,72 @@ for m in struct_re.finditer(main):
 missing_structs = [(n, t) for n, t in main_structs if not re.search(r"struct\s+" + re.escape(n) + r"\s*\{", uapi)]
 missing_decls = {n: v for n, v in main_decls.items() if not re.search(r"\b" + re.escape(n) + r"\b", uapi)}
 
-# 统一插入点：flag 区块之后（guard 内、DECLARE 宏之后、struct/常量使用之前）
-anchor = re.search(r"(DECLARE\(__u32, KSU_GET_INFO_FLAG_PR_BUILD[^\n]*\n|static const __u32 KSU_GET_INFO_FLAG_PR_BUILD[^\n]*\n)", uapi)
-if not anchor:
-    anchor = re.search(r"(DECLARE\(__u32, KERNEL_SU_UAPI_VERSION[^\n]*\n|static const __u32 KERNEL_SU_UAPI_VERSION[^\n]*\n)", uapi)
-if not anchor:
+# 插入锚点：flag 区块之后（guard 内、struct/常量使用之前）。
+# 依次尝试 #define / DECLARE / static const 三种写法，都不中时退回插在
+# struct ksu_get_info_cmd 之前，避免上游换风格时整步直接失败。
+anchor_pats = [
+    r"^#define\s+KSU_GET_INFO_FLAG_PR_BUILD[^\n]*\n",
+    r"^DECLARE\(__u32,\s*KSU_GET_INFO_FLAG_PR_BUILD[^\n]*\n",
+    r"^static const __u32 KSU_GET_INFO_FLAG_PR_BUILD[^\n]*\n",
+    r"^#define\s+KERNEL_SU_UAPI_VERSION[^\n]*\n",
+    r"^DECLARE\(__u32,\s*KERNEL_SU_UAPI_VERSION[^\n]*\n",
+    r"^static const __u32 KERNEL_SU_UAPI_VERSION[^\n]*\n",
+]
+anchor = None
+for pat in anchor_pats:
+    anchor = re.search(pat, uapi, re.M)
+    if anchor:
+        break
+pos = None
+if anchor:
+    pos = anchor.end()
+else:
+    m = re.search(r"^struct ksu_get_info_cmd \{", uapi, re.M)
+    if m:
+        pos = m.start()
+if pos is None:
     print("::error::builtin supercall.h 缺常量/struct 插入锚点（UAPI/FLAG 区块）")
     sys.exit(1)
-pos = anchor.end()
+
+def emit(name, ctype, value):
+    if style == "define":
+        return "#define %s %s\n" % (name, value)
+    if style == "declare":
+        return "DECLARE(%s, %s, %s);\n" % (ctype or "__u32", name, value)
+    return "static const %s %s = %s;\n" % (ctype or "__u32", name, value)
 
 block = "\n// synced from SukiSU-Nova main uapi/supercall.h (dynamic UAPI sync)\n"
-# struct 先插（同名的 _IOW 常量在插入块里引用它们）
 for sname, text in missing_structs:
     block += text + "\n"
     changed.append("struct " + sname)
 for name, (ctype, value) in missing_decls.items():
-    if has_declare:
-        block += "DECLARE(%s, %s, %s);\n" % (ctype, name, value)
-    else:
-        block += "static const %s %s = %s;\n" % (ctype, name, value)
+    block += emit(name, ctype, value)
     changed.append(name)
 if missing_decls:
     block += "\n"
 
 uapi = uapi[:pos] + block + uapi[pos:]
 
-# 3) 抬升 UAPI 号到官方值
-if cur_ver is not None and cur_ver < main_ver:
-    uapi = re.sub(
-        r"((?:DECLARE\(__u32, KERNEL_SU_UAPI_VERSION|static const __u32 KERNEL_SU_UAPI_VERSION)[^\n]*?)\b%d\b" % cur_ver,
-        r"\g<1>%d" % main_ver,
-        uapi, count=1)
-    changed.append("KERNEL_SU_UAPI_VERSION %d -> %d" % (cur_ver, main_ver))
+# 抬升 UAPI 号到官方值（三种声明写法都认；目标文件里连声明都没有时补一条）
+if cur_ver is None:
+    block_ver = {"define": "#define KERNEL_SU_UAPI_VERSION %d\n" % main_ver,
+                 "declare": "DECLARE(__u32, KERNEL_SU_UAPI_VERSION, %d);\n" % main_ver,
+                 "const": "static const __u32 KERNEL_SU_UAPI_VERSION = %d;\n" % main_ver}[style]
+    uapi = uapi[:pos] + block_ver + uapi[pos:]
+    changed.append("KERNEL_SU_UAPI_VERSION (缺失) -> %d" % main_ver)
+elif cur_ver < main_ver:
+    pat = (r"((?:#define\s+KERNEL_SU_UAPI_VERSION|DECLARE\(__u32,\s*KERNEL_SU_UAPI_VERSION"
+           r"|static const __u32 KERNEL_SU_UAPI_VERSION)\s*[,=]?\s*)\b%d\b" % cur_ver)
+    bumped = re.sub(pat, r"\g<1>%d" % main_ver, uapi, count=1)
+    if bumped != uapi:
+        uapi = bumped
+        changed.append("KERNEL_SU_UAPI_VERSION %d -> %d" % (cur_ver, main_ver))
 
 if not changed:
-    print("supercall.h: 无需移植（UAPI 号与常量均已包含）")
+    print("supercall.h: 无需移植（UAPI 号与常量均已包含），声明风格 %s" % style)
 else:
     open(uapi_path, "w", encoding="utf-8", errors="surrogateescape").write(uapi)
+    print("supercall.h: 声明风格 %s" % style)
     for c in changed:
         print("supercall.h: 移植 %s" % c)
 PYEOF
