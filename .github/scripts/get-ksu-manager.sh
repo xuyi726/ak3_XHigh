@@ -12,17 +12,13 @@ set -e
 
 VARIANT="${KSU_VARIANT:-}"
 
-# SukiSU-Nova 的源码仓库 2026-12-08 起在 Codeberg（codeberg.org/ShirkNeko/SukiSU）：
-# main/builtin 与版本公式都在那里；GitHub 上的 SukiSU-Nova/SukiSU-Nova 停在改名前的
-# 镜像，提交历史是另一套，按它算出来的版本会整体偏高（40xxx）。旧自建 Forgejo
-# （git.zako.shirkneko.top:20004）只剩历史用途，只在兜底路径里还会用到。
+# SukiSU-Nova 的源码仓库在 Codeberg（codeberg.org/ShirkNeko/SukiSU）：
+# main/builtin 与版本公式都在那里；GitHub 上的旧镜像已停止更新。
 case "$VARIANT" in
   "SukiSU-Nova")
     REPO="ShirkNeko/SukiSU";           EXPECTED_BRANCH="main"
     API_BASE="https://codeberg.org/api/v1/repos/ShirkNeko/SukiSU"
     GIT_URL="https://codeberg.org/ShirkNeko/SukiSU.git"
-    # 旧自建 Forgejo：Codeberg 不跑 Actions，只有兜底路径还用它
-    LEGACY_API="https://git.zako.shirkneko.top:20004/api/v1/repos/shirkneko/SukiSU"
     ;;
   "BakaSU")
     REPO="Baka-SU/BakaSU";             EXPECTED_BRANCH="main"
@@ -165,6 +161,9 @@ if [ "${MANAGER_SOURCE:-ci}" = "release" ] && [ -n "${REL_APK_URL:-}" ]; then
     echo "::warning title=正式通道回退::Release 管理器下载失败，回退到最新通道"
   fi
   rm -rf manager-artifacts && mkdir -p manager-artifacts
+  if [ "$VARIANT" = "SukiSU-Nova" ]; then
+    PIN_MODE=head
+  fi
 fi
 
 # ==================== B. FinaSU：正式通道 Release 管理器 ====================
@@ -231,14 +230,10 @@ if [ "$VARIANT" == "FinaSU" ] && [ "${PIN_MODE:-pin}" != "head" ]; then
   exit 0
 fi
 
-# ---------- 最新通道：官方 CI 构建的管理器（BakaSU / FinaSU） ----------
-# SukiSU-Nova 在上面单独处理（Codeberg 发布 / 旧 Forgejo 产物兜底）；这里只处理仍托管在
-# GitHub 的两种变体，直接取官方 CI 产出的管理器包，并按该构建提交锁定内核。
 # ---------- SukiSU-Nova 最新通道：Codeberg 的 manager-ci Release ----------
 # 发行仓库在 codeberg.org/zako_nya/SukiSU（与源码仓库 ShirkNeko/SukiSU 同属 Codeberg）：
 # manager-ci 是滚动 Release，APK 作为附件发布，body 里记录构建提交与分支。
-# 正式版没有 APK 时也会走到这里，按 manager-ci 的构建提交锁定内核。
-# Codeberg 取不到时再退回旧自建 Forgejo 上未过期的 Actions 产物（兜底）。
+# 正式版没有 APK 或下载失败时也会走到这里，按 manager-ci 的构建提交锁定内核。
 if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${PIN_MODE:-pin}" = "head" ]; then
   CB_API="https://codeberg.org/api/v1/repos/zako_nya/SukiSU"
   CB_REL=$(curl -s --fail --max-time 30 "$CB_API/releases/tags/manager-ci" 2>/dev/null || true)
@@ -288,94 +283,23 @@ if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${PIN_MODE:-pin}" = "head" ]; then
             exit 0
           fi
         fi
-        echo "::warning::Codeberg 管理器文件名无法解析版本（$(basename "$CB_NAME")），改用旧 Forgejo 产物兜底"
+        echo "::error::Codeberg 管理器文件名无法解析版本（$(basename "$CB_NAME")）"
       else
-        echo "::warning::从 Codeberg 下载管理器失败（$CB_NAME），改用旧 Forgejo 产物兜底"
+        echo "::error::从 Codeberg 下载管理器失败（$CB_NAME）"
       fi
       rm -rf manager-artifacts
     else
-      echo "::warning::Codeberg manager-ci Release 里没有可用 APK，改用旧 Forgejo 产物兜底"
+      echo "::error::Codeberg manager-ci Release 里没有可用 APK"
     fi
   else
-    echo "::warning::无法读取 Codeberg 的 manager-ci Release，改用旧 Forgejo 产物兜底"
+    echo "::error::无法读取 Codeberg 的 manager-ci Release"
   fi
-
-  ART_ROW=$(curl -s --fail --max-time 30 "$LEGACY_API/actions/artifacts?limit=50" 2>/dev/null | jq -r '
-      [ .[] | select(.name == "sukisu-manager" and (.expired | not)) ]
-      | sort_by(.created_at) | reverse | .[0]
-      | if . then [ .id, .run_id, .created_at, .archive_download_url ] | @tsv else empty end' 2>/dev/null || true)
-  if [ -z "$ART_ROW" ]; then
-    echo "::error::Codeberg 与旧 Forgejo 都没有可用的测试版管理器（旧 Forgejo 的 Actions 产物只保留 7 天）"
-    echo "ksuCommit=" >> $GITHUB_OUTPUT
-    exit 1
-  fi
-  IFS=$'\t' read -r ART_ID ART_RUN ART_CREATED ART_URL <<< "$ART_ROW"
-  echo "下载上游测试版管理器产物 $ART_ID（构建 $ART_RUN，$ART_CREATED）..."
-  rm -rf manager-artifacts
-  mkdir -p manager-artifacts
-  if ! curl -sL --fail --retry 3 --max-time 600 -o manager-artifacts/sukisu-manager.zip "$ART_URL" \
-     || ! unzip -oq manager-artifacts/sukisu-manager.zip -d manager-artifacts/sukisu-manager; then
-    echo "::error::下载或解压上游 Manager 产物失败"
-    echo "ksuCommit=" >> $GITHUB_OUTPUT
-    exit 1
-  fi
-  rm -f manager-artifacts/sukisu-manager.zip
-  APK_FILE=$(find manager-artifacts -type f -name "*release.apk" ! -name "*debug*" | head -n 1)
-  if [ -z "$APK_FILE" ]; then
-    echo "::error::上游 Manager 产物中没有 release APK"
-    echo "ksuCommit=" >> $GITHUB_OUTPUT
-    exit 1
-  fi
-  CLEAN_NAME=$(basename "$APK_FILE" | sed -E 's/-(arm64-v8a|armeabi-v7a|armv7|riscv64|x86_64|x86|universal)-release\.apk$/.apk/')
-  MANAGER_VERSION=$(echo "$CLEAN_NAME" | grep -oE '_[0-9]+' | tail -n 1 | tr -d '_')
-  if ! [[ "${MANAGER_VERSION:-}" =~ ^[0-9]+$ ]]; then
-    echo "::error::无法从上游 Manager APK 文件名解析版本（$(basename "$APK_FILE")）"
-    echo "ksuCommit=" >> $GITHUB_OUTPUT
-    exit 1
-  fi
-
-  RUN_JSON=$(curl -s --fail --max-time 30 "$LEGACY_API/actions/runs/$ART_RUN" 2>/dev/null || true)
-  MANAGER_HEAD_SHA=$(printf '%s' "$RUN_JSON" | jq -r '.commit_sha // empty')
-  ART_BRANCH=$(printf '%s' "$RUN_JSON" | jq -r '.prettyref // empty')
-  if [ -n "$ART_BRANCH" ] && [ "$ART_BRANCH" != "$EXPECTED_BRANCH" ]; then
-    echo "::warning title=SukiSU-Nova 最新通道::该测试版管理器构建在 $ART_BRANCH 分支（非 $EXPECTED_BRANCH），内核版本仍按其提交对齐"
-  fi
-  if [ -z "$MANAGER_HEAD_SHA" ]; then
-    echo "::error::无法解析构建 $ART_RUN 对应的提交"
-    echo "ksuCommit=" >> $GITHUB_OUTPUT
-    exit 1
-  fi
-  if ! git -C KernelSU cat-file -e "${MANAGER_HEAD_SHA}^{commit}" 2>/dev/null; then
-    git -C KernelSU fetch -q origin "$MANAGER_HEAD_SHA" 2>/dev/null \
-      || git -C KernelSU fetch -q origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' 2>/dev/null || true
-  fi
-
-  PINNED_KSU_VERSION=$(ksu_version_of "$MANAGER_HEAD_SHA" 2>/dev/null || true)
-  echo "管理器 APK 实测版本 $MANAGER_VERSION，构建提交 ${MANAGER_HEAD_SHA:0:8} 对应 KSU 版本 ${PINNED_KSU_VERSION:-未知}"
-  if [ -n "$PINNED_KSU_VERSION" ] && [ "$MANAGER_VERSION" != "$PINNED_KSU_VERSION" ]; then
-    echo "::warning::Manager 实测版本 $MANAGER_VERSION 与构建提交对应的 KSU 版本 $PINNED_KSU_VERSION 不一致"
-  fi
-
-  HEAD_SHA=$(git -C KernelSU rev-parse "origin/${EXPECTED_BRANCH}^{commit}" 2>/dev/null || true)
-  HEAD_VERSION=""
-  if [ -n "$HEAD_SHA" ]; then
-    HEAD_VERSION=$(ksu_version_of "$HEAD_SHA" 2>/dev/null || true)
-  fi
-  CI_VERSION=$(curl -s --fail --max-time 20 "$API_BASE/releases/tags/manager-ci" 2>/dev/null \
-    | jq -r '.name // empty' | grep -oE '[0-9]{4,}' | tail -n 1 || true)
-  if [ -n "$CI_VERSION" ] && [ "$CI_VERSION" -gt "$MANAGER_VERSION" ] 2>/dev/null; then
-    echo "::warning title=SukiSU-Nova 最新通道::Codeberg 上滚动测试版已是 $CI_VERSION，本次取到的产物版本是 $MANAGER_VERSION"
-  fi
-  if [ -n "$HEAD_VERSION" ] && [ "$HEAD_VERSION" != "$MANAGER_VERSION" ]; then
-    echo "::warning title=SukiSU-Nova 最新通道::管理器构建 ${MANAGER_HEAD_SHA:0:8} 早于 $EXPECTED_BRANCH HEAD（HEAD 版本 $HEAD_VERSION），本次锁定该构建提交"
-  fi
-  echo "最新通道：内核锁定上游构建提交 ${MANAGER_HEAD_SHA:0:8}，管理器版本 $MANAGER_VERSION"
-  echo "MANAGER_VERSION=$MANAGER_VERSION" >> $GITHUB_ENV
-  echo "managerVer=$MANAGER_VERSION" >> $GITHUB_OUTPUT
-  echo "ksuCommit=$MANAGER_HEAD_SHA" >> $GITHUB_OUTPUT
-  exit 0
+  echo "ksuCommit=" >> $GITHUB_OUTPUT
+  exit 1
 fi
 
+# ---------- 最新通道 / 正式回退：GitHub CI 构建的管理器（BakaSU / FinaSU） ----------
+# 按构建时间倒序取 build-manager.yml 最新成功构建，内核锁定该构建提交，保证管理器与内核同源同版本。
 get_manager_artifacts() {
   local artifacts="$1"
   if [ "$VARIANT" == "FinaSU" ]; then
@@ -389,34 +313,10 @@ get_manager_artifacts() {
   fi
 }
 
-# 最新通道：先锁定默认分支 HEAD，再把管理器限定为「版本与该 HEAD 一致」的构建，
-# 避免出现内核 35249 / 管理器 35248 这种版本错位。
-# BakaSU/FinaSU 例外：不锁默认分支 HEAD，直接取 build-manager.yml 按创建时间
-# 倒序的最新成功构建，内核锁定该构建提交，保证管理器与内核版本严格一致。
-LATEST_PICK_BUILD=0
-if [ "$VARIANT" = "BakaSU" ] || [ "$VARIANT" = "FinaSU" ]; then
-  LATEST_PICK_BUILD=1
-fi
-HEAD_SHA=""
-HEAD_VERSION=""
-if [ "${PIN_MODE:-pin}" = "head" ] && [ "$LATEST_PICK_BUILD" = 0 ]; then
-  HEAD_SHA=$(git -C KernelSU rev-parse "origin/${EXPECTED_BRANCH}^{commit}" 2>/dev/null || true)
-  if [ -z "$HEAD_SHA" ]; then
-    HEAD_SHA=$(git ls-remote "$GIT_URL" "refs/heads/$EXPECTED_BRANCH" 2>/dev/null | awk '{print $1}')
-  fi
-  if [ -n "$HEAD_SHA" ]; then
-    git -C KernelSU cat-file -e "${HEAD_SHA}^{commit}" 2>/dev/null || git -C KernelSU fetch -q origin "$HEAD_SHA" 2>/dev/null || true
-    HEAD_VERSION=$(ksu_version_of "$HEAD_SHA" 2>/dev/null || true)
-    echo "最新通道：$EXPECTED_BRANCH HEAD ${HEAD_SHA:0:8} 对应 KSU 版本 ${HEAD_VERSION:-未知}"
-  else
-    echo "::warning::无法解析 $EXPECTED_BRANCH HEAD，管理器按最新构建选择"
-  fi
-fi
-
-# 仿 BakaSU_CI：只拉取官方默认分支最新上传（push）的 Manager 构建，
-# 并以下载到的 APK 文件名实测 versionCode 命名，确保包名与包内容严格一致
+# 仿 BakaSU_CI：只拉取官方默认分支最新上传（push/workflow_dispatch）的 Manager 构建，
+# 并以下载到的 APK 文件名实测 versionCode 命名，确保包名与包内容严格一致。
 # 注意：runs 列表 API 的排序/缓存在部分仓库不可靠（可能漏掉最新构建），
-# 而 created 日期过滤参数走可靠查询路径，因此按日期窗口从今天往回推进检索
+# 而 created 日期过滤参数走可靠查询路径，因此按日期窗口从今天往回推进检索。
 FILENAME="build-manager.yml"
 RUNS_BASE="$API_BASE/actions/workflows/$FILENAME/runs?status=success"
 CAND_FILE=$(mktemp)
@@ -448,18 +348,11 @@ for DAYS in 0 7 30 90 365; do
       CAND_BRANCH=$(printf '%s' "$RUNS" | jq -r ".workflow_runs[$INDEX].head_branch")
       EVENT=$(printf '%s' "$RUNS" | jq -r ".workflow_runs[$INDEX].event")
       CREATED=$(printf '%s' "$RUNS" | jq -r ".workflow_runs[$INDEX].created_at")
-      # 正式通道：只认官方默认分支上传的构建（push 与 workflow_dispatch 均可，
-      # 手动触发常用于正式上传前测试），跳过 PR / 其他分支构建
-      #（SukiSU-Nova/BakaSU 为 main，FinaSU 为 master）
-      # 最新通道：接受任意分支的构建（跳过 PR 构建），再按版本与 HEAD 匹配排序；
-      # SukiSU-Nova 例外：只看官方 main 分支，否则可能锁定到翻译等分支的提交
+      # 正式通道：只认官方默认分支上传的构建（push / workflow_dispatch）；
+      # 最新通道：接受任意非 PR 分支的 push / workflow_dispatch 构建
       if [ "${PIN_MODE:-pin}" = "head" ]; then
         if [ "$EVENT" != "push" ] && [ "$EVENT" != "workflow_dispatch" ]; then
           echo "跳过构建 $BUILD_ID ($CAND_BRANCH/$EVENT): 非 push/手动触发构建"
-          continue
-        fi
-        if [ "$VARIANT" = "SukiSU-Nova" ] && [ "$CAND_BRANCH" != "$EXPECTED_BRANCH" ]; then
-          echo "跳过构建 $BUILD_ID ($CAND_BRANCH/$EVENT): 非官方 $EXPECTED_BRANCH 分支构建"
           continue
         fi
       elif [ "$CAND_BRANCH" != "$EXPECTED_BRANCH" ] || { [ "$EVENT" != "push" ] && [ "$EVENT" != "workflow_dispatch" ]; }; then
@@ -481,56 +374,24 @@ if [ ! -s "$CAND_FILE" ]; then
   exit 1
 fi
 
-# 去重后排序：
-#   正式 → 默认分支构建按时间倒序
-#   最新 → 优先「版本与 HEAD 一致」的构建，其次默认分支，最后其他分支（同组按时间倒序）
+# 去重并严格按构建时间倒序排列，取 build-manager.yml 最新成功构建
 CAND_UNIQ=$(mktemp)
 sort -u -t$'\t' -k2,2 "$CAND_FILE" > "$CAND_UNIQ"
 rm -f "$CAND_FILE"
 
-PREF_SHA=""
-if [ "${PIN_MODE:-pin}" = "head" ] && [ -n "$HEAD_VERSION" ]; then
-  while IFS=$'\t' read -r CREATED BUILD_ID CAND_SHA CAND_BRANCH; do
-    if [ "$CAND_SHA" = "$HEAD_SHA" ]; then
-      PREF_SHA="$CAND_SHA"
-      break
-    fi
-    git -C KernelSU cat-file -e "${CAND_SHA}^{commit}" 2>/dev/null \
-      || git -C KernelSU fetch -q origin "$CAND_SHA" 2>/dev/null \
-      || continue
-    if [ "$(ksu_version_of "$CAND_SHA")" = "$HEAD_VERSION" ]; then
-      PREF_SHA="$CAND_SHA"
-      break
-    fi
-  done < <(sort -t$'\t' -k1,1r "$CAND_UNIQ" | head -n 40)
-  if [ -n "$PREF_SHA" ]; then
-    echo "优先选择与 HEAD 版本 $HEAD_VERSION 一致的构建提交 ${PREF_SHA:0:8}"
-  fi
-fi
-
 ORDERED_FILE=$(mktemp)
-if [ "$LATEST_PICK_BUILD" = 1 ]; then
-  # 最新通道：严格按构建时间倒序，取 build-manager.yml 最新成功构建
-  sort -t$'\t' -k1,1r "$CAND_UNIQ" \
-    | awk -F'\t' '{ print "0\t" $0 }' > "$ORDERED_FILE"
-else
-  # 候选行格式：创建时间 \t 构建ID \t 提交 \t 分支（优先级在 awk 里补在第 1 列）
-  sort -t$'\t' -k1,1r "$CAND_UNIQ" \
-    | awk -F'\t' -v pref="$PREF_SHA" -v br="$EXPECTED_BRANCH" \
-        '{ p = (pref != "" && $3 == pref) ? 0 : ($4 == br ? 1 : 2); print p "\t" $0 }' \
-    | sort -t$'\t' -k1,1n -k2,2r > "$ORDERED_FILE"
-fi
+sort -t$'\t' -k1,1r "$CAND_UNIQ" > "$ORDERED_FILE"
 rm -f "$CAND_UNIQ"
 
 CAND_COUNT=$(wc -l < "$ORDERED_FILE")
-echo "共找到 $CAND_COUNT 个可用构建，按优先级逐个尝试（以 APK 文件名实测版本）..."
+echo "共找到 $CAND_COUNT 个可用构建，按构建时间倒序逐个尝试（以 APK 文件名实测版本）..."
 
 MANAGER_VERSION=""
 MANAGER_BUILD_ID=""
 MANAGER_HEAD_SHA=""
 MANAGER_BRANCH=""
 MANAGER_APK=""
-while IFS=$'\t' read -r PRIO CREATED BUILD_ID CAND_SHA CAND_BRANCH; do
+while IFS=$'\t' read -r CREATED BUILD_ID CAND_SHA CAND_BRANCH; do
   ARTIFACTS=$(curl -s -H "Authorization: token $GH_TOKEN" \
     "$API_BASE/actions/runs/$BUILD_ID/artifacts")
   CANDIDATE_LIST=$(get_manager_artifacts "$ARTIFACTS")
@@ -616,25 +477,12 @@ if [ "$VARIANT" == "FinaSU" ]; then
   fi
 fi
 
-if [ "${PIN_MODE:-pin}" = "head" ] && [ -n "$HEAD_SHA" ] && [ "$LATEST_PICK_BUILD" = 0 ]; then
-  if [ -n "$HEAD_VERSION" ] && [ "$MANAGER_VERSION" != "$HEAD_VERSION" ]; then
-    # 上游 CI 产物跟不上 HEAD 时，继续锁 HEAD 会让内核与管理器版本错位；
-    # 改为锁定管理器构建提交，并明确告知落后 HEAD。
-    echo "::warning title=SukiSU-Nova 最新通道::最新 CI 管理器 $MANAGER_VERSION 对应的构建早于 $EXPECTED_BRANCH HEAD（HEAD 版本 $HEAD_VERSION），本次锁定该构建提交 ${MANAGER_HEAD_SHA:0:8}"
-    echo "最新通道：内核锁定管理器构建提交 ${MANAGER_HEAD_SHA:0:8}，管理器版本 $MANAGER_VERSION"
-    echo "ksuCommit=$MANAGER_HEAD_SHA" >> $GITHUB_OUTPUT
-  else
-    echo "最新通道：内核锁定 $EXPECTED_BRANCH HEAD ${HEAD_SHA:0:8}，管理器版本 $MANAGER_VERSION"
-    echo "ksuCommit=$HEAD_SHA" >> $GITHUB_OUTPUT
-  fi
+if [ "${PIN_MODE:-pin}" = "head" ]; then
+  echo "最新通道：内核锁定 build-manager 构建提交 ${MANAGER_HEAD_SHA:0:8}，管理器版本 $MANAGER_VERSION"
 else
-  if [ "${PIN_MODE:-pin}" = "head" ] && [ "$LATEST_PICK_BUILD" = 1 ]; then
-    echo "最新通道：内核锁定 build-manager 构建提交 ${MANAGER_HEAD_SHA:0:8}，管理器版本 $MANAGER_VERSION"
-  else
-    echo "内核锁定构建提交 ${MANAGER_HEAD_SHA:0:8}，管理器版本 $MANAGER_VERSION"
-  fi
-  echo "ksuCommit=$MANAGER_HEAD_SHA" >> $GITHUB_OUTPUT
+  echo "内核锁定构建提交 ${MANAGER_HEAD_SHA:0:8}，管理器版本 $MANAGER_VERSION"
 fi
+echo "ksuCommit=$MANAGER_HEAD_SHA" >> $GITHUB_OUTPUT
 
 if [ "$VARIANT" == "BakaSU" ]; then
   echo "仅保留 BakaSU arm64-v8a release 管理器..."

@@ -560,11 +560,6 @@ jobs:
                 echo "KernelSU 已检出到官方上传构建提交 $KSU_COMMIT (KSU 版本 $((30700 + $(git -C KernelSU rev-list --count HEAD))))"
               fi
               bash "$GITHUB_WORKSPACE/scripts/ksu_post_setup.sh" KernelSU bakasu
-              # 上游 BakaSU 自 48fa4bb 起以无条件 $(error) 暂停 SUSFS 内核构建
-              # （等待 simonpunk 同步最新 selinux_hide 模型）。本仓库在 SUSFS 补丁
-              # 阶段已适配该模型（scripts/susfs_fixes/apply.sh），这里替换为上游
-              # 预期的按内核版本门控，详见 scripts/bakasu_compat/resume_susfs.sh
-              bash "$GITHUB_WORKSPACE/scripts/bakasu_compat/resume_susfs.sh" KernelSU
               ;;
             "FinaSU")
               echo "添加 ${{ inputs.ksu_variant }}..."
@@ -584,8 +579,7 @@ jobs:
                 fi
                 echo "KernelSU 已检出到官方上传构建提交 $KSU_COMMIT (KSU 版本 $((30000 + $(git -C KernelSU rev-list --count HEAD))))"
               fi
-              # FinaSU 自带的 kernel/setup.sh 仍克隆上游 tiann/KernelSU，此处手动完成
-              # in-tree 集成：软链驱动目录并挂载 Makefile / Kconfig
+              # 已完成克隆与提交锁定，直接完成树内软链及 Makefile / Kconfig 挂载
               DRIVER_DIR="$KERNEL_ROOT/common/drivers"
               ln -sfn "$(realpath --relative-to="$DRIVER_DIR" "$KERNEL_ROOT/KernelSU/kernel")" "$DRIVER_DIR/kernelsu"
               grep -q "obj-.*CONFIG_KSU.*kernelsu/" "$DRIVER_DIR/Makefile" || \
@@ -593,61 +587,9 @@ jobs:
               if ! grep -q 'source "drivers/kernelsu/Kconfig"' "$DRIVER_DIR/Kconfig"; then
                 sed -i "/endmenu/i source \"drivers/kernelsu/Kconfig\"" "$DRIVER_DIR/Kconfig"
               fi
-              # SUSFS 场景：上游已树内原生集成，驱动侧无需补丁，
-              # 由 scripts/susfs_fixes/apply.sh 统一校验并应用内核侧主补丁
-
-              # 将 FinaSU 官方管理器签名证书注入内核第二信任槽（EXPECTED_SIZE2/HASH2）。
-              # 不注入时内核仅信任上游 KernelSU 默认槽，官方 KernelSU 管理器会抢占
-              # manager 身份，FinaSU 管理器显示"未安装"。
-              if [ -z "$KSU_CERT_SIZE" ] || [ -z "$KSU_CERT_HASH" ]; then
-                echo "管理器证书未由 get-manager 传入，回退到 FinaSU 最新 Release APK 提取..."
-                REL_APK=$(mktemp -d)/manager.apk
-                REL_JSON=""
-                for ATTEMPT in 1 2 3; do
-                  REL_JSON=$(curl -s --fail --max-time 30 \
-                    "https://api.github.com/repos/LyraVoid/FinaSU/releases/latest") \
-                    && [ -n "$REL_JSON" ] && break
-                  echo "获取 Release 信息失败，重试 ($ATTEMPT/3)..."
-                  sleep 5
-                done
-                REL_URL=$(printf '%s' "$REL_JSON" | python3 -c \
-                  "import json,sys; d=json.load(sys.stdin); print(next(a['browser_download_url'] for a in d.get('assets',[]) if a['name'].endswith('.apk')))" 2>/dev/null || true)
-                if [ -z "$REL_URL" ]; then
-                  echo "::error::无法获取 FinaSU 管理器签名证书：get-manager 未传入且最新 Release 中没有 APK 资产，FinaSU 管理器将无法被内核识别"
-                  exit 1
-                fi
-                curl -sL --fail --retry 3 --max-time 300 -o "$REL_APK" "$REL_URL" || {
-                  echo "::error::下载 FinaSU Release APK 失败，无法提取管理器签名证书"
-                  exit 1
-                }
-                CERT_INFO=$(python3 "$GITHUB_WORKSPACE/scripts/finasu_compat/extract_manager_cert.py" "$REL_APK" | head -n1)
-                KSU_CERT_SIZE=$(echo "$CERT_INFO" | awk '{print $1}')
-                KSU_CERT_HASH=$(echo "$CERT_INFO" | awk '{print $2}')
-              fi
-              if [ -z "$KSU_CERT_SIZE" ] || [ -z "$KSU_CERT_HASH" ]; then
-                echo "::error::FinaSU 管理器签名证书提取失败，FinaSU 管理器将无法被内核识别"
-                exit 1
-              fi
-              echo "注入 FinaSU 管理器签名证书到内核第二信任槽: size=$KSU_CERT_SIZE sha256=$KSU_CERT_HASH"
-              awk -v size="$KSU_CERT_SIZE" -v hash="$KSU_CERT_HASH" '
-                !done && /^ccflags-y \+= -DEXPECTED_HASH=/ {
-                  print
-                  print "# injected by GKI_FinaSU_SUSFS: trust the official FinaSU manager via the second signature slot"
-                  print "KSU_EXPECTED_SIZE2 := " size
-                  print "KSU_EXPECTED_HASH2 := " hash
-                  print "KSU_SECOND_SIGNATURE_RELEASE := 1"
-                  done = 1
-                  next
-                }
-                { print }
-              ' KernelSU/kernel/Kbuild > KernelSU/kernel/Kbuild.new && mv KernelSU/kernel/Kbuild.new KernelSU/kernel/Kbuild
-              grep -q "^KSU_EXPECTED_SIZE2 := " KernelSU/kernel/Kbuild \
-                && grep -q "^KSU_EXPECTED_HASH2 := " KernelSU/kernel/Kbuild \
-                && grep -q "^KSU_SECOND_SIGNATURE_RELEASE := 1" KernelSU/kernel/Kbuild \
-                || { echo "::error::Kbuild 注入失败（锚点行缺失，FinaSU 上游 Kbuild 结构可能已变化）"; exit 1; }
-              # 与 SukiSU-Nova/BakaSU 一致：内核完整版本的 @<branch> 固定为品牌名
-              # （CI 检出的是 detached 提交，abbrev-ref 显示 @HEAD）；
-              # 必须在上方证书注入（awk 重写 Kbuild）之后调用
+              # 注入 FinaSU 官方管理器签名证书到内核第二信任槽，再固定版本品牌名
+              GH_TOKEN="${{ secrets.GITHUB_TOKEN }}" \
+                bash "$GITHUB_WORKSPACE/scripts/finasu_compat/inject_cert.sh" KernelSU/kernel/Kbuild
               bash "$GITHUB_WORKSPACE/scripts/ksu_post_setup.sh" KernelSU finasu
               ;;
             *)
@@ -787,10 +729,7 @@ jobs:
         working-directory: ${{ env.KERNEL_ROOT }}
         run: bash "$GITHUB_WORKSPACE/scripts/ksu_uapi_sync/sync_uapi.sh" KernelSU
 
-      # 上游 2026-11-28 重构 LSM 注册（kernel/hook/lsm/*.c）并用
-      # KSU_NETLINK_CFG_HAS_CB_MUTEX 自行守卫 cb_mutex 后，lsm_id 补丁、cb_mutex
-      # 兼容与 LSM 槽位预留都已删除；这里只剩 seccomp 过滤模式补丁
-      # （改 kernel/hook/setuid_hook.c，旧布局 lsm_hook.c 仍兼容）。
+      # 为 SukiSU-Nova builtin 启用 seccomp 过滤模式（kernel/hook/setuid_hook.c）
       - name: 应用 SukiSU-Nova 内核兼容补丁 (seccomp 过滤模式)
         if: inputs.ksu_variant == 'SukiSU-Nova'
         working-directory: ${{ env.KERNEL_ROOT }}
@@ -1532,7 +1471,7 @@ jobs:
           EOF
 
           # BakaSU 上游改名后 Kconfig 默认值去掉了 @%REPO_NAME%，显式加回模板，
-          # 配合 ksu_post_setup.sh 的 REPO_NAME := LingLuo 改写，管理器才能显示 @LingLuo 后缀
+          # 配合 ksu_post_setup.sh 的 REPO_NAME := xuyi 改写，管理器才能显示 @xuyi 后缀
           if [ "${{ inputs.ksu_variant }}" == "BakaSU" ]; then
             echo 'CONFIG_KSU_FULL_NAME_FORMAT="%TAG_NAME%-%COMMIT_SHA%@%REPO_NAME%"' >> "$DEFCONFIG"
           fi
@@ -1664,58 +1603,9 @@ jobs:
         shell: bash
         env:
           INPUT_TIME: ${{ inputs.build_time }}
-        run: |
-          set -euo pipefail
-
-          if [[ -n "$INPUT_TIME" && "$INPUT_TIME" != "N" && "$INPUT_TIME" != "n" ]]; then
-            # 去除首尾空白并压缩连续空格，统一为单空格分隔（兼容 Dec 03 / Dec 3 / Dec  3 三种写法）
-            INPUT_TIME="$(printf '%s' "$INPUT_TIME" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/[[:space:]][[:space:]]*/ /g')"
-
-            TIME_REGEX='^(Mon|Tue|Wed|Thu|Fri|Sat|Sun) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) ( ?[1-9]|0[1-9]|[12][0-9]|3[01]) ([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9] UTC [0-9]{4}$'
-            if [[ ! "$INPUT_TIME" =~ $TIME_REGEX ]]; then
-              echo "::error title=构建时间格式错误::自定义构建时间必须形如 Sun Dec  1 08:10:00 UTC 2026，请删除多余前缀并使用两位日期。"
-              exit 1
-            fi
-
-            # 解析为标准 UTC 时间（可拒绝不存在的日期，如 2 月 30 日）
-            NORMALIZED_TIME="$(LC_ALL=C TZ=UTC date -u -d "$INPUT_TIME" +'%a %b %e %T UTC %Y' 2>/dev/null || true)"
-            if [[ -z "$NORMALIZED_TIME" ]]; then
-              echo "::error title=构建时间无效::自定义构建时间无法解析为真实 UTC 时间。"
-              exit 1
-            fi
-
-            # GNU date 会忽略输入中的星期字段，因此去掉星期后单独解析出真实星期再比对
-            TYPED_WD="${INPUT_TIME%% *}"
-            REAL_WD="$(LC_ALL=C TZ=UTC date -u -d "${INPUT_TIME#* }" +%a 2>/dev/null || true)"
-            if [[ -z "$REAL_WD" || "$TYPED_WD" != "$REAL_WD" ]]; then
-              echo "::error title=星期与日期不匹配::输入的星期与日期不一致，实际应为 ${REAL_WD:-未知}（参考：$NORMALIZED_TIME）。"
-              exit 1
-            fi
-
-            DATESTR="$NORMALIZED_TIME"
-          else
-            DATESTR="$(TZ='CST-8' date +'%a %b %d %T UTC %Y')"
-          fi
-
-          echo "使用构建时间: $DATESTR"
-          echo "KBUILD_BUILD_TIMESTAMP=$DATESTR" >> "$GITHUB_ENV"
-          echo "KBUILD_BUILD_VERSION=1" >> "$GITHUB_ENV"
-
-          # 统一处理 mkcompile_h 补丁
-          f="$KERNEL_ROOT/common/scripts/mkcompile_h"
-          if [ -f "$f" ]; then
-            if [[ "${{ inputs.kernel_version }}" == "5.10" || "${{ inputs.kernel_version }}" == "5.15" ]]; then
-              echo "应用 5.x 经典时间戳补丁: $f"
-              perl -pi -e "s{UTS_VERSION=\"\\\$\(echo \\\$UTS_VERSION \\\$CONFIG_FLAGS \\\$TIMESTAMP \\| cut -b -\\\$UTS_LEN\)\"}{UTS_VERSION=\"#1 SMP PREEMPT $DATESTR\"}" "$f"
-            else
-              echo "应用 6.x mkcompile_h 补丁: $f"
-              if grep -q 'UTS_VERSION=' "$f"; then
-                perl -pi -e "s{UTS_VERSION=\"\\\$\\\(.*?\\\)\"}{UTS_VERSION=\"#1 SMP PREEMPT $DATESTR\"}" "$f"
-              else
-                perl -0777 -pi -e "s{cat <<EOF}{cat <<EOF\n#undef UTS_VERSION\n#define UTS_VERSION \"#1 SMP PREEMPT $DATESTR\" } unless /UTS_VERSION/" "$f"
-              fi
-            fi
-          fi
+          KERNEL_VERSION: ${{ inputs.kernel_version }}
+          MKCOMPILE_H: ${{ env.KERNEL_ROOT }}/common/scripts/mkcompile_h
+        run: bash "$GITHUB_WORKSPACE/scripts/set_build_time.sh"
           
       - name: 编译内核
         id: compile_kernel

@@ -123,7 +123,7 @@ on:
         type: string
         default: ""
       build_time:
-        description: "自定义构建时间（留空=自动获取当前北京时间）"
+        description: "自定义构建时间（留空：通用工作流取当前北京时间，快速构建取内置默认）"
         required: false
         type: string
         default: ""
@@ -204,7 +204,8 @@ jobs:
             # 的仓库缓存（restore 在上一步），只做增量 fetch；版本按 origin/main 计。
             if [ -d KernelSU/.git ]; then
               echo "命中 KernelSU 仓库缓存，增量抓取最新提交"
-              git -C KernelSU fetch -q origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
+              git -C KernelSU remote set-url origin https://codeberg.org/ShirkNeko/SukiSU.git
+              git -C KernelSU fetch -q --prune --force origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
             else
               git clone --filter=blob:none --no-checkout https://codeberg.org/ShirkNeko/SukiSU.git KernelSU
             fi
@@ -301,33 +302,21 @@ jobs:
           } >> "$GITHUB_ENV"
 
           if [ "$CHANNEL_KIND" != "release" ]; then
-            # SukiSU-Nova 的测试版管理器来源：Codeberg 的 manager-ci Release（APK 附件），
-            # 取不到再退回旧自建 Forgejo 的 Actions 产物（兜底，只保留 7 天）。
-            CB_CODE=000
             if [ "${{ inputs.kernelsu_variant }}" = "SukiSU-Nova" ]; then
-              # 发行仓库已迁到 codeberg.org/zako_nya/SukiSU；这里探一下可达性，留给后面的回退判断。
               CB_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 \
                 "https://codeberg.org/api/v1/repos/zako_nya/SukiSU/releases/tags/manager-ci" 2>/dev/null || true)
               [ -n "$CB_CODE" ] || CB_CODE=000
               if [ "$CB_CODE" = "200" ]; then
                 echo "Codeberg manager-ci Release 可访问"
               else
-                echo "::warning title=Codeberg 不可访问::manager-ci Release 返回 HTTP $CB_CODE，最新通道只能退回 Forgejo 上未过期的旧产物"
-              fi
-            fi
-            # 两者都拿不到时退回正式版 Release，避免本次构建没有管理器。
-            if [ "${{ inputs.kernelsu_variant }}" = "SukiSU-Nova" ] && [ "${CB_CODE:-000}" != "200" ]; then
-              ART_COUNT=$(curl -s --fail --max-time 30 "https://git.zako.shirkneko.top:20004/api/v1/repos/shirkneko/SukiSU/actions/artifacts?limit=50" 2>/dev/null \
-                | jq "[ .[] | select(.name == \"sukisu-manager\" and (.expired | not)) ] | length" 2>/dev/null || echo 0)
-              if [ "${ART_COUNT:-0}" -eq 0 ]; then
-                echo "::warning title=最新通道回退::Codeberg 与旧 Forgejo 都没有可用的测试版管理器，本次改用正式版 Release"
+                echo "::warning title=最新通道回退::Codeberg manager-ci Release 返回 HTTP $CB_CODE，本次改用正式版 Release"
                 CHANNEL_KIND="release"; PIN_MODE="pin"
                 echo "CHANNEL_KIND=$CHANNEL_KIND" >> "$GITHUB_ENV"
                 echo "PIN_MODE=$PIN_MODE" >> "$GITHUB_ENV"
               fi
             fi
             if [ "$CHANNEL_KIND" != "release" ]; then
-              echo "最新通道：内核锁定默认分支 HEAD，管理器取与 HEAD 版本一致的最新构建"
+              echo "最新通道：管理器取最新 CI 构建，内核锁定该构建提交"
               exit 0
             fi
           fi
@@ -426,9 +415,6 @@ jobs:
             echo "REL_APK_URL=$REL_APK_URL"
           } >> "$GITHUB_ENV"
 
-          if [ "$REL_PRE" = "true" ]; then
-            echo "::notice::上游无正式版，选用最新预发布版 $REL_TAG"
-          fi
           echo "正式通道：Release $REL_TAG (${REL_COMMIT:0:8})，管理器 ${REL_APK_NAME:-无 APK 附件，仅锁定对应内核提交}"
 
       - name: 添加 KernelSU
@@ -500,8 +486,7 @@ jobs:
           MANAGER_VER="${{ steps.add_KSU.outputs.managerVer }}"
           [ -n "$MANAGER_VER" ] || MANAGER_VER="未获取"
 
-          # SukiSU-Nova 跳过「选择管理器来源」步骤，CHANNEL_KIND 从未写入 env；
-          # 与 add_KSU 的兜底一致，直接按输入判断通道
+          # 若「选择管理器来源」步骤未写入 CHANNEL_KIND，按输入兜底判断通道
           CHANNEL_KIND="${CHANNEL_KIND:-}"
           if [ -z "$CHANNEL_KIND" ]; then
             case "${{ inputs.build_channel }}" in

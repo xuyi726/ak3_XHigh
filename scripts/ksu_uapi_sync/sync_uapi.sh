@@ -19,7 +19,7 @@
 # UAPI 后同样自动跳过。
 #
 # 用法: sync_uapi.sh [KernelSU 目录]（调用方工作目录需为 $KERNEL_ROOT，
-#       需可访问官方仓库 raw.githubusercontent.com）
+#       需可访问 Codeberg 仓库 codeberg.org/ShirkNeko/SukiSU）
 
 set -eo pipefail
 
@@ -31,8 +31,6 @@ fail() {
 }
 
 [ -d "$KSU_DIR" ] || fail "未找到 KernelSU 目录: $KSU_DIR"
-
-COMPAT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 # builtin 分支: kernel/include/uapi/supercall.h；main 分支: uapi/supercall.h
 UAPI_FILE=""
@@ -48,10 +46,10 @@ read_uapi() {
   grep -ohE 'KERNEL_SU_UAPI_VERSION[^0-9]*[0-9]+' "$1" | grep -oE '[0-9]+' | tail -n 1
 }
 
-# 取官方 main 的 supercall.h（web 布局，UAPI 定义以 static const 发布）
+# 取官方 main 的 supercall.h
 MAIN_URL="https://codeberg.org/ShirkNeko/SukiSU/raw/branch/main/uapi/supercall.h"
 MAIN_FILE=$(mktemp)
-MAIN_JSON=""
+trap 'rm -f "$MAIN_FILE"' EXIT
 for ATTEMPT in 1 2 3; do
   if curl -sL --fail --max-time 60 -o "$MAIN_FILE" "$MAIN_URL" && [ -s "$MAIN_FILE" ]; then
     break
@@ -68,7 +66,6 @@ echo "官方 main UAPI 版本: ${MAIN_UAPI:-未知}, builtin 检出当前 UAPI �
 
 if [ "${CUR_UAPI:-0}" -ge "$MAIN_UAPI" ]; then
   echo "builtin 检出 UAPI >= 官方 main（$CUR_UAPI >= $MAIN_UAPI），无需同步，跳过"
-  rm -f "$MAIN_FILE"
   exit 0
 fi
 
@@ -206,4 +203,3 @@ PYEOF
 FINAL_UAPI=$(read_uapi "$UAPI_FILE")
 [ "${FINAL_UAPI:-0}" -eq "$MAIN_UAPI" ] || fail "UAPI 号校验失败（期望 $MAIN_UAPI，实际 ${FINAL_UAPI:-未知}）"
 echo "UAPI 同步完成：builtin 检出 UAPI $CUR_UAPI -> $FINAL_UAPI（官方 main $MAIN_UAPI）"
-rm -f "$MAIN_FILE"

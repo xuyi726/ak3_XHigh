@@ -21,7 +21,8 @@
 Built upon [AnyKernel3](https://github.com/osm0sis/AnyKernel3), this repository uses GitHub Actions to automatically compile Android GKI kernels. It integrates multiple KernelSU variants and SUSFS kernel-level spoofing solutions Add practical patches such as ZRAM and BBG.
 
 - The build workflows are adapted from [zzh20188/GKI_KernelSU_SUSFS](https://github.com/zzh20188/GKI_KernelSU_SUSFS) and [Wild Kernels](https://github.com/WildKernels/GKI_KernelSU_SUSFS)
-- 6.12.69 GKI 工作流（[`fastbuild_6.12.69_gki.yml`](.github/workflows/fastbuild_6.12.69_gki.yml)）：拉取上游 https://github.com/cctv18/oppo_oplus_realme_sm8850 的源码（GKI 内核源码、LLVM/Clang 19 + Rust 工具链及附属补丁）后构建
+- 6.12.69 GKI 工作流（[`fastbuild_6.12.69_gki.yml`](.github/workflows/fastbuild_6.12.69_gki.yml)）：拉取 `cctv18/android_gki_kernel_common` 内核源码与 `cctv18/oneplus_sm8650_toolchain`（LLVM/Clang 19 + Rust）工具链快速构建
+- 6.6.118 米系快速构建工作流（[`fastbuild_6.6.118_mi.yml`](.github/workflows/fastbuild_6.6.118_mi.yml)）：拉取 AOSP `android15-6.6` 6.6.118 内核源码与 LLVM/Clang 18 工具链，支持内置 DTB、hybrid UFS 与原厂环境对齐
 - Flashing rule: ***It can be flashed as long as the kernel version matches.***
 
 ## Supported Kernel Versions
@@ -58,7 +59,7 @@ Built upon [AnyKernel3](https://github.com/osm0sis/AnyKernel3), this repository 
    - `ksu_variant`: KernelSU variant (SukiSU-Nova / BakaSU / FinaSU)
    - `build_channel`: build channel
      - `正式 (Release)`: manager APK taken from the latest **stable** upstream Release (`prerelease=false`) and the kernel pinned to that release tag commit, so manager and kernel come from the same source tree; when the upstream only ships rc/pre-releases (e.g. BakaSU), the newest official default-branch build is used and pinned instead
-     - `最新 (HEAD)`: kernel pinned to the default-branch HEAD, and the manager is the official CI build whose version matches HEAD (SukiSU-Nova / BakaSU; FinaSU uses the latest Release). When no build matches HEAD, the kernel is pinned to the selected manager build's commit instead, so kernel and manager still come from the same source tree. For SukiSU-Nova the sources are the Codeberg mirror `codeberg.org/ShirkNeko/SukiSU` (with `builtin` for SUSFS builds) and the manager comes from the rolling `manager-ci` Release at `codeberg.org/zako_nya/SukiSU`, pinned to the commit recorded in that Release; the retired Forgejo's non-expired `sukisu-manager` action artifact is only a fallback. When nothing is available the channel falls back to the newest stable Release
+     - `最新 (HEAD)`: BakaSU / FinaSU pick the newest official `build-manager.yml` CI build and pin the kernel to that build's commit so kernel and manager come from the same source tree. For SukiSU-Nova, sources come from Codeberg (`codeberg.org/ShirkNeko/SukiSU`, `builtin` for SUSFS builds) and the manager comes from the rolling `manager-ci` Release at `codeberg.org/zako_nya/SukiSU`, pinned to the commit recorded in that Release; if unreachable, the channel falls back to the newest stable Release
      - Both channels print the selected channel, pinned commit and manager version in the logs and the run summary
      - No token is needed for SukiSU-Nova manager downloads: the rolling `manager-ci` Release on Codeberg is public. The former cnb.cool mirror (`cnb.cool/sukisu-nova/Release`) has been frozen by its host, so `CNB_TOKEN` is no longer read
    - Feature switches: `enable_susfs`, `use_zram`, `use_bbg`, `use_net_enhance`, `use_kpm`, etc.
