@@ -19,7 +19,7 @@
 # UAPI 后同样自动跳过。
 #
 # 用法: sync_uapi.sh [KernelSU 目录]（调用方工作目录需为 $KERNEL_ROOT，
-#       需可访问 Codeberg 仓库 codeberg.org/ShirkNeko/SukiSU）
+#       需可访问官方源码仓库 git.nya.shirkneko.top:20003/shirkneko/SukiSU）
 
 set -eo pipefail
 
@@ -47,7 +47,7 @@ read_uapi() {
 }
 
 # 取官方 main 的 supercall.h
-MAIN_URL="https://codeberg.org/ShirkNeko/SukiSU/raw/branch/main/uapi/supercall.h"
+MAIN_URL="https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/raw/branch/main/uapi/supercall.h"
 MAIN_FILE=$(mktemp)
 trap 'rm -f "$MAIN_FILE"' EXIT
 for ATTEMPT in 1 2 3; do

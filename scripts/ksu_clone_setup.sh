@@ -16,16 +16,14 @@
 #   兼容 setup.sh 的 "-s builtin" 写法；分支不是 builtin/main/master 时
 #   （自定义提交）只做克隆，检出仍交给 setup.sh。
 #
-# 2026-12-08：上游把源码仓库搬到 Codeberg（codeberg.org/ShirkNeko/SukiSU，
-# main 与 builtin 都在，提交数各比旧自建 Forgejo 多一笔镜像提交）。旧地址
-# git.zako.shirkneko.top:20004 / git.shirkneko.top 只留作历史，这里默认只用
-# Codeberg，取不到就报错，不再静默换源。
+# 2026-12-17：上游官方 Forgejo 实例迁到 git.nya.shirkneko.top:20003/shirkneko/SukiSU
+# （替代旧 git.zako.shirkneko.top:20004 及 Codeberg 镜像）。默认直连新地址，取不到就报错。
 set -uo pipefail
 
 DIR=${1:?缺少 KernelSU 目录}
 SPEC=${2:?缺少分支}
-REPO=${KSU_REPO:-https://codeberg.org/ShirkNeko/SukiSU.git}
-SETUP_URL=${KSU_SETUP_URL:-https://codeberg.org/ShirkNeko/SukiSU/raw/branch/main/kernel/setup.sh}
+REPO=${KSU_REPO:-https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git}
+SETUP_URL=${KSU_SETUP_URL:-https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/raw/branch/main/kernel/setup.sh}
 BRANCH=${SPEC#-s}
 BRANCH=$(printf '%s' "$BRANCH" | tr -d '[:space:]')
 
@@ -106,6 +104,9 @@ checkout_want() {
 
 if [ ! -d "$DIR/.git" ]; then
   clone_partial || { echo "::error::无法克隆 SukiSU：$REPO"; exit 1; }
+else
+  # 缓存仓库的 origin 可能仍指向旧地址（如 Codeberg 镜像），同步前先切换远端 URL
+  git -C "$DIR" remote set-url origin "$REPO" >/dev/null 2>&1 || true
 fi
 prepare_tree
 # 命中 actions/cache 恢复的仓库可能带着上一轮的本地改动（ksu_post_setup、

@@ -204,10 +204,10 @@ jobs:
             # 的仓库缓存（restore 在上一步），只做增量 fetch；版本按 origin/main 计。
             if [ -d KernelSU/.git ]; then
               echo "命中 KernelSU 仓库缓存，增量抓取最新提交"
-              git -C KernelSU remote set-url origin https://codeberg.org/ShirkNeko/SukiSU.git
+              git -C KernelSU remote set-url origin https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git
               git -C KernelSU fetch -q --prune --force origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*'
             else
-              git clone --filter=blob:none --no-checkout https://codeberg.org/ShirkNeko/SukiSU.git KernelSU
+              git clone --filter=blob:none --no-checkout https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git KernelSU
             fi
           elif [ "${{ inputs.kernelsu_variant }}" == "BakaSU" ]; then
             echo "This is the BakaSU variant"
@@ -266,15 +266,15 @@ jobs:
           esac
           echo "构建通道: $CHANNEL_RAW -> $CHANNEL_KIND (pin_mode=$PIN_MODE)"
 
-          # 上游仓库：SukiSU-Nova 的源码 2026-12-08 起在 Codeberg（codeberg.org/ShirkNeko/SukiSU），
-          # 版本公式与管理器 versionCode 都在那里更新；GitHub 上的 SukiSU-Nova/SukiSU-Nova
-          # 只是停在改名前的镜像，版本号会整体偏高。旧自建 Forgejo 仅兜底用。
+          # 上游仓库：SukiSU-Nova 源码在官方 Forgejo（git.nya.shirkneko.top:20003/shirkneko/SukiSU），
+          # 发行物 APK（正式版与滚动 manager-ci）统一托管在 codeberg.org/zako_nya/SukiSU
+          # （Forgejo 侧 Release 仅保留指向 Codeberg 的跳转链接，不附带 APK）。
           case "${{ inputs.kernelsu_variant }}" in
             "SukiSU-Nova")
-              REPO="ShirkNeko/SukiSU"
+              REPO="shirkneko/SukiSU"
               PREF="universal"
-              API_BASE="https://codeberg.org/api/v1/repos/ShirkNeko/SukiSU"
-              GIT_URL="https://codeberg.org/ShirkNeko/SukiSU.git"
+              API_BASE="https://codeberg.org/api/v1/repos/zako_nya/SukiSU"
+              GIT_URL="https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git"
               AUTH_HEADER=""
               ;;
             "BakaSU")

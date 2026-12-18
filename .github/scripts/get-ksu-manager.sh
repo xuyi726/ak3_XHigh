@@ -12,13 +12,13 @@ set -e
 
 VARIANT="${KSU_VARIANT:-}"
 
-# SukiSU-Nova 的源码仓库在 Codeberg（codeberg.org/ShirkNeko/SukiSU）：
-# main/builtin 与版本公式都在那里；GitHub 上的旧镜像已停止更新。
+# SukiSU-Nova 的官方源码仓库在 git.nya.shirkneko.top:20003/shirkneko/SukiSU（2026-12-17 起），
+# 发行物 APK（正式版与滚动 manager-ci）统一发布在 codeberg.org/zako_nya/SukiSU。
 case "$VARIANT" in
   "SukiSU-Nova")
-    REPO="ShirkNeko/SukiSU";           EXPECTED_BRANCH="main"
-    API_BASE="https://codeberg.org/api/v1/repos/ShirkNeko/SukiSU"
-    GIT_URL="https://codeberg.org/ShirkNeko/SukiSU.git"
+    REPO="shirkneko/SukiSU";           EXPECTED_BRANCH="main"
+    API_BASE="https://git.nya.shirkneko.top:20003/api/v1/repos/shirkneko/SukiSU"
+    GIT_URL="https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git"
     ;;
   "BakaSU")
     REPO="Baka-SU/BakaSU";             EXPECTED_BRANCH="main"
@@ -231,8 +231,8 @@ if [ "$VARIANT" == "FinaSU" ] && [ "${PIN_MODE:-pin}" != "head" ]; then
 fi
 
 # ---------- SukiSU-Nova 最新通道：Codeberg 的 manager-ci Release ----------
-# 发行仓库在 codeberg.org/zako_nya/SukiSU（与源码仓库 ShirkNeko/SukiSU 同属 Codeberg）：
-# manager-ci 是滚动 Release，APK 作为附件发布，body 里记录构建提交与分支。
+# 源码仓库在 git.nya.shirkneko.top:20003/shirkneko/SukiSU，APK 发行物统一托管在
+# codeberg.org/zako_nya/SukiSU：manager-ci 为滚动 Release，body 里记录构建提交与分支。
 # 正式版没有 APK 或下载失败时也会走到这里，按 manager-ci 的构建提交锁定内核。
 if [ "$VARIANT" = "SukiSU-Nova" ] && [ "${PIN_MODE:-pin}" = "head" ]; then
   CB_API="https://codeberg.org/api/v1/repos/zako_nya/SukiSU"
