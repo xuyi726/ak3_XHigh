@@ -68,21 +68,6 @@ on:
         required: false
         type: string
         default: "6.6.118"
-      builtin_dtb:
-        description: "内置 DTB 开关（仅用于构建总结展示；小米系刷入时丢弃原 kernel_dtb 并清理 memcomp）"
-        required: false
-        type: boolean
-        default: true
-      hybrid_ufs:
-        description: "hybrid UFS 开关（仅用于构建总结展示；开启时向 gki_defconfig 追加 CONFIG_F2FS_FS_HYBRID_UFS=y）"
-        required: false
-        type: boolean
-        default: true
-      stock_align:
-        description: "对齐原厂内核环境开关（仅用于构建总结展示；关闭后不关 MODULE_SIG_PROTECT、不屏蔽模块 CRC 比较）"
-        required: false
-        type: boolean
-        default: true
       use_lz4:
         required: false
         type: boolean
@@ -554,21 +539,6 @@ jobs:
           [ -n "$SUFFIX_ROW" ] || SUFFIX_ROW="默认"
           FB_TIME_ROW="${{ inputs.build_time }}"
           [ -n "$FB_TIME_ROW" ] || FB_TIME_ROW="内置默认（Mon Jul 20 18:34:35 UTC 2026）"
-          if [ "${{ inputs.builtin_dtb }}" = "true" ]; then
-            DTB_ROW="✅ 启用（丢弃原 kernel_dtb + 清理 memcomp 参数）"
-          else
-            DTB_ROW="➖ 关闭"
-          fi
-          if [ "${{ inputs.hybrid_ufs }}" = "true" ]; then
-            HUF_ROW="✅ 启用（CONFIG_F2FS_FS_HYBRID_UFS=y）"
-          else
-            HUF_ROW="➖ 关闭"
-          fi
-          if [ "${{ inputs.stock_align }}" = "true" ]; then
-            ALIGN_ROW="✅ 启用（MODULE_SIG_PROTECT=off + 屏蔽模块 CRC 比较）"
-          else
-            ALIGN_ROW="➖ 关闭"
-          fi
           if { [ "$PROFILE" = "fastbuild" ] || [ "$PROFILE" = "mi15" ]; } && [ "$VARIANT" != "SukiSU-Nova" ]; then
             case "$KPM_ROW" in
               *关闭*) : ;;
@@ -603,9 +573,6 @@ jobs:
               echo "| 自定义构建时间 | $FB_TIME_ROW |"
             elif [ "$PROFILE" = "mi15" ]; then
               echo "| 内核构建版本 | ${{ inputs.kernel_version }} |"
-              echo "| 内置 DTB | $DTB_ROW |"
-              echo "| hybrid UFS | $HUF_ROW |"
-              echo "| 对齐原厂内核环境 | $ALIGN_ROW |"
               echo "| SUSFS | $SUS_ROW |"
               echo "| KPM | $KPM_ROW |"
               echo "| BBR 算法 | $BBR_ROW |"
