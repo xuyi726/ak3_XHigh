@@ -41,7 +41,7 @@ on:
           - '最新 (HEAD)'
         default: '正式 (Release)'
       kernel_version:
-        description: '内核构建版本(默认 6.6.118 保持现状；6.6.144 需在内核后缀填完整 uname，不再自动加 6.6.144- 前缀)'
+        description: '内核构建版本(默认 6.6.118 保持现状；6.6.144 需在内核后缀填完整 uname，整段原样作为 uname)'
         required: true
         type: choice
         default: '6.6.118'
@@ -108,7 +108,7 @@ on:
         type: boolean
         default: 'false'
       kernel_suffix:
-        description: '内核后缀(6.6.118: 填 6.6.118- 之后的部分,留空＝内置默认; 6.6.144: 必填完整 uname,如 6.6.144-xxxx,不会再自动加 6.6.144-; 勿加空格等影响指令运行的保留字符)'
+        description: '内核后缀(6.6.118: 填 6.6.118- 之后的部分,留空＝内置默认; 6.6.144: 必填完整 uname,整段原样作为 uname,如 6.6.144-xxxx; 勿加空格等影响指令运行的保留字符)'
         required: false
         type: string
         default: ''
@@ -173,13 +173,9 @@ jobs:
               SUB_VERSION='144_gki'
               KERNEL_SRC_COMMIT='f2f2b781cc4e4e4ab9720dc08a083a9380b4b483'
               CCACHE_KEY='ccache-ecsv4-gki-6.6.144-mi'
-              # 6.6.144 必须由用户填写完整 uname（含 6.6.144- 前缀），不再自动拼接版本号
+              # 6.6.144 的 uname 整段由用户填写，不要求特定前缀，也不自动拼接版本号
               if [[ -z "$KERNEL_SUFFIX_INPUT" ]]; then
-                echo "::error title=缺少完整 uname::选择 6.6.144 时，内核后缀必须填写完整 uname（例如 6.6.144-android15-8-g...-4k）"
-                exit 1
-              fi
-              if [[ "$KERNEL_SUFFIX_INPUT" != '6.6.144' && "$KERNEL_SUFFIX_INPUT" != 6.6.144-* ]]; then
-                echo "::error title=uname 格式错误::选择 6.6.144 时，内核后缀要填完整 uname，必须以 6.6.144- 开头（或正好是 6.6.144）"
+                echo "::error title=缺少完整 uname::选择 6.6.144 时，内核后缀必须填写完整 uname"
                 exit 1
               fi
               if [[ ! "$KERNEL_SUFFIX_INPUT" =~ ^[A-Za-z0-9._+-]+$ ]]; then
@@ -187,8 +183,6 @@ jobs:
                 exit 1
               fi
               KERNEL_UNAME="$KERNEL_SUFFIX_INPUT"
-              # CONFIG_LOCALVERSION 只写版本号之后的部分；例如 6.6.144-abc -> -abc，6.6.144 -> 空
-              LOCAL_SUFFIX="${KERNEL_UNAME#6.6.144}"
               ;;
             *)
               SUB_VERSION='118_gki'
@@ -196,7 +190,6 @@ jobs:
               CCACHE_KEY='ccache-ecsv4-gki-6.6.118-mi'
               KERNEL_SUFFIX_VALUE="${KERNEL_SUFFIX_INPUT:-$KERNEL_NAME}"
               KERNEL_UNAME="6.6.118-${KERNEL_SUFFIX_VALUE}"
-              LOCAL_SUFFIX="-${KERNEL_SUFFIX_VALUE}"
               ;;
           esac
           {
@@ -204,7 +197,6 @@ jobs:
             echo "KERNEL_SRC_COMMIT=$KERNEL_SRC_COMMIT"
             echo "CCACHE_KEY=$CCACHE_KEY"
             echo "KERNEL_UNAME=$KERNEL_UNAME"
-            echo "LOCAL_SUFFIX=$LOCAL_SUFFIX"
           } >> "$GITHUB_ENV"
           echo "内核构建版本：${{ inputs.kernel_version }}（SUB_VERSION=$SUB_VERSION，源码提交 $KERNEL_SRC_COMMIT，ccache键 $CCACHE_KEY，uname $KERNEL_UNAME）"
 
@@ -741,8 +733,9 @@ jobs:
           cd kernel_workspace
           echo "替换内核版本后缀..."
           if [[ "${{ inputs.kernel_version }}" == '6.6.144' ]]; then
-            echo "完整 uname：${{ env.KERNEL_UNAME }}（CONFIG_LOCALVERSION=${{ env.LOCAL_SUFFIX }}）"
-            sudo sed -i 's/-4k/${{ env.LOCAL_SUFFIX }}/g' ./common/arch/arm64/configs/gki_defconfig
+            echo "完整 uname：${{ env.KERNEL_UNAME }}"
+            # uname 整段由用户填写：清掉 defconfig 的 -4k 本地版本，完整 uname 在编译时通过 KERNELRELEASE 传入
+            sudo sed -i 's/-4k//g' ./common/arch/arm64/configs/gki_defconfig
           elif [[ -n "${{ github.event.inputs.kernel_suffix }}" ]]; then
             echo "当前内核版本后缀：${{ github.event.inputs.kernel_suffix }}"
             sed -i "\$s|echo \"\\\$res\"|echo \"-${{ github.event.inputs.kernel_suffix }}\"|" ./common/scripts/setlocalversion
@@ -907,14 +900,20 @@ jobs:
             KSU_KERNEL_DIR_ARG="KSU_KERNEL_DIR=$(pwd)/../KernelSU/kernel"
             echo "KSU_KERNEL_DIR=$(pwd)/../KernelSU/kernel"
           fi
-          if ! make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" OBJCOPY="llvm-objcopy" O=out $KSU_KERNEL_DIR_ARG Image; then
+          KERNEL_RELEASE_ARG=""
+          if [[ "${{ inputs.kernel_version }}" == '6.6.144' ]]; then
+            # 6.6.144 的 uname 是完整自定义字符串，直接覆盖 make 的 KERNELRELEASE，避免再自动拼上 6.6.144 前缀
+            KERNEL_RELEASE_ARG="KERNELRELEASE=${KERNEL_UNAME}"
+            echo "完整 uname（KERNELRELEASE）：${KERNEL_UNAME}"
+          fi
+          if ! make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" OBJCOPY="llvm-objcopy" O=out $KSU_KERNEL_DIR_ARG $KERNEL_RELEASE_ARG Image; then
             # FinaSU SUSFS Inline 若编译失败，删掉该配置后回退默认 Tracepoint 后端重新编译
             if grep -qx 'CONFIG_KSU_HOOK_SUSFS_INLINE=y' ./arch/arm64/configs/gki_defconfig \
               || grep -qx 'CONFIG_KSU_SUSFS_INLINE_HOOK=y' ./arch/arm64/configs/gki_defconfig; then
               echo "::warning title=SUSFS Inline 编译失败::回退到默认 Tracepoint 后端重新编译"
               sed -i '/^CONFIG_KSU_HOOK_SUSFS_INLINE=y$/d;/^CONFIG_KSU_SUSFS_INLINE_HOOK=y$/d' ./arch/arm64/configs/gki_defconfig
               make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="clang" LD="ld.lld" OBJCOPY="llvm-objcopy" O=out gki_defconfig
-              make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" OBJCOPY="llvm-objcopy" O=out $KSU_KERNEL_DIR_ARG Image
+              make -j$(nproc --all) LLVM=1 ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- CC="$(pwd)/cc-wrapper" LD="$(pwd)/ld-wrapper" OBJCOPY="llvm-objcopy" O=out $KSU_KERNEL_DIR_ARG $KERNEL_RELEASE_ARG Image
               echo "已回退到默认 Tracepoint 后端完成编译"
             else
               exit 1
