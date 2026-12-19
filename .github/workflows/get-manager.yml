@@ -59,10 +59,15 @@ on:
         type: boolean
         default: false
       summary_profile:
-        description: "构建总结档案：kernel=通用内核工作流；fastbuild=6.12.69 快速构建；mi15=小米系专用 6.6.118（选项集各异）"
+        description: "构建总结档案：kernel=通用内核工作流；fastbuild=6.12.69 快速构建；mi15=小米系专用 6.6 快速构建（选项集各异）"
         required: false
         type: string
         default: "kernel"
+      kernel_version:
+        description: "内核构建版本（仅用于构建总结展示）"
+        required: false
+        type: string
+        default: "6.6.118"
       builtin_dtb:
         description: "内置 DTB 开关（仅用于构建总结展示；小米系刷入时丢弃原 kernel_dtb 并清理 memcomp）"
         required: false
@@ -597,6 +602,7 @@ jobs:
               echo "| 内核后缀 | $SUFFIX_ROW |"
               echo "| 自定义构建时间 | $FB_TIME_ROW |"
             elif [ "$PROFILE" = "mi15" ]; then
+              echo "| 内核构建版本 | ${{ inputs.kernel_version }} |"
               echo "| 内置 DTB | $DTB_ROW |"
               echo "| hybrid UFS | $HUF_ROW |"
               echo "| 对齐原厂内核环境 | $ALIGN_ROW |"

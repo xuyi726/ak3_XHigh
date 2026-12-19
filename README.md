@@ -22,7 +22,7 @@ Built upon [AnyKernel3](https://github.com/osm0sis/AnyKernel3), this repository 
 
 - The build workflows are adapted from [zzh20188/GKI_KernelSU_SUSFS](https://github.com/zzh20188/GKI_KernelSU_SUSFS) and [Wild Kernels](https://github.com/WildKernels/GKI_KernelSU_SUSFS)
 - 6.12.69 GKI 工作流（[`fastbuild_6.12.69_gki.yml`](.github/workflows/fastbuild_6.12.69_gki.yml)）：拉取 `cctv18/android_gki_kernel_common` 内核源码与 `cctv18/oneplus_sm8650_toolchain`（LLVM/Clang 19 + Rust）工具链快速构建
-- 6.6.118 米系快速构建工作流（[`fastbuild_6.6.118_mi.yml`](.github/workflows/fastbuild_6.6.118_mi.yml)）：拉取 AOSP `android15-6.6` 6.6.118 内核源码与 LLVM/Clang 18 工具链，支持内置 DTB、hybrid UFS 与原厂环境对齐
+- 6.6 米系快速构建工作流（[`fastbuild_6.6.118_mi.yml`](.github/workflows/fastbuild_6.6.118_mi.yml)）：拉取 AOSP `android15-6.6` 内核源码与 LLVM/Clang 18 工具链，默认 6.6.118、可选 6.6.144，支持内置 DTB、hybrid UFS 与原厂环境对齐
 - Flashing rule: ***It can be flashed as long as the kernel version matches.***
 
 ## Supported Kernel Versions
