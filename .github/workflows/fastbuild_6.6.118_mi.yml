@@ -13,7 +13,7 @@ env:
   TZ: Asia/Shanghai
   ANDROID_VERSION: 'android15'
   KERNEL_VERSION: '6.6'
-  # 默认内核后缀（6.6.118 对齐原厂 uname；6.6.144 未单独提供默认值，需要时用 kernel_suffix 覆盖）
+  # 默认内核后缀（仅 6.6.118，对齐原厂 uname；6.6.144 由 kernel_suffix 填完整 uname，不自动拼接）
   KERNEL_NAME: 'android15-8-gf72a02f47f4b-abogki551678766-4k'
   # SUB_VERSION / CCACHE_KEY / KERNEL_SRC_COMMIT 由 build 作业「解析内核构建版本」按 inputs.kernel_version 写入 GITHUB_ENV
   # 6.6.118：7218e25a44f414ea0275b309319cc11a48290124（android15-6.6-2026-01，SUBLEVEL=118）
@@ -41,7 +41,7 @@ on:
           - '最新 (HEAD)'
         default: '正式 (Release)'
       kernel_version:
-        description: '内核构建版本(默认 6.6.118 保持现状；可选 6.6.144；换版本后 uname 版本段会变，需要时用内核后缀对齐)'
+        description: '内核构建版本(默认 6.6.118 保持现状；6.6.144 需在内核后缀填完整 uname，不再自动加 6.6.144- 前缀)'
         required: true
         type: choice
         default: '6.6.118'
@@ -108,7 +108,7 @@ on:
         type: boolean
         default: 'false'
       kernel_suffix:
-        description: '内核后缀(只填 6.6.118-/6.6.144- 等版本号之后的部分,留空＝内置默认,勿加空格等影响指令运行的保留字符)'
+        description: '内核后缀(6.6.118: 填 6.6.118- 之后的部分,留空＝内置默认; 6.6.144: 必填完整 uname,如 6.6.144-xxxx,不会再自动加 6.6.144-; 勿加空格等影响指令运行的保留字符)'
         required: false
         type: string
         default: ''
@@ -165,25 +165,48 @@ jobs:
         uses: actions/checkout@v7
 
       - name: 解析内核构建版本
+        env:
+          KERNEL_SUFFIX_INPUT: ${{ inputs.kernel_suffix }}
         run: |
           case "${{ inputs.kernel_version }}" in
             '6.6.144')
               SUB_VERSION='144_gki'
               KERNEL_SRC_COMMIT='f2f2b781cc4e4e4ab9720dc08a083a9380b4b483'
               CCACHE_KEY='ccache-ecsv4-gki-6.6.144-mi'
+              # 6.6.144 必须由用户填写完整 uname（含 6.6.144- 前缀），不再自动拼接版本号
+              if [[ -z "$KERNEL_SUFFIX_INPUT" ]]; then
+                echo "::error title=缺少完整 uname::选择 6.6.144 时，内核后缀必须填写完整 uname（例如 6.6.144-android15-8-g...-4k）"
+                exit 1
+              fi
+              if [[ "$KERNEL_SUFFIX_INPUT" != '6.6.144' && "$KERNEL_SUFFIX_INPUT" != 6.6.144-* ]]; then
+                echo "::error title=uname 格式错误::选择 6.6.144 时，内核后缀要填完整 uname，必须以 6.6.144- 开头（或正好是 6.6.144）"
+                exit 1
+              fi
+              if [[ ! "$KERNEL_SUFFIX_INPUT" =~ ^[A-Za-z0-9._+-]+$ ]]; then
+                echo "::error title=uname 含非法字符::完整 uname 只允许字母、数字、点、下划线、加号和连字符"
+                exit 1
+              fi
+              KERNEL_UNAME="$KERNEL_SUFFIX_INPUT"
+              # CONFIG_LOCALVERSION 只写版本号之后的部分；例如 6.6.144-abc -> -abc，6.6.144 -> 空
+              LOCAL_SUFFIX="${KERNEL_UNAME#6.6.144}"
               ;;
             *)
               SUB_VERSION='118_gki'
               KERNEL_SRC_COMMIT='7218e25a44f414ea0275b309319cc11a48290124'
               CCACHE_KEY='ccache-ecsv4-gki-6.6.118-mi'
+              KERNEL_SUFFIX_VALUE="${KERNEL_SUFFIX_INPUT:-$KERNEL_NAME}"
+              KERNEL_UNAME="6.6.118-${KERNEL_SUFFIX_VALUE}"
+              LOCAL_SUFFIX="-${KERNEL_SUFFIX_VALUE}"
               ;;
           esac
           {
             echo "SUB_VERSION=$SUB_VERSION"
             echo "KERNEL_SRC_COMMIT=$KERNEL_SRC_COMMIT"
             echo "CCACHE_KEY=$CCACHE_KEY"
+            echo "KERNEL_UNAME=$KERNEL_UNAME"
+            echo "LOCAL_SUFFIX=$LOCAL_SUFFIX"
           } >> "$GITHUB_ENV"
-          echo "内核构建版本：${{ inputs.kernel_version }}（SUB_VERSION=$SUB_VERSION，源码提交 $KERNEL_SRC_COMMIT，ccache键 $CCACHE_KEY）"
+          echo "内核构建版本：${{ inputs.kernel_version }}（SUB_VERSION=$SUB_VERSION，源码提交 $KERNEL_SRC_COMMIT，ccache键 $CCACHE_KEY，uname $KERNEL_UNAME）"
 
       - name: 恢复工具链缓存
         id: toolchain-cache
@@ -717,7 +740,10 @@ jobs:
         run: |
           cd kernel_workspace
           echo "替换内核版本后缀..."
-          if [[ -n "${{ github.event.inputs.kernel_suffix }}" ]]; then
+          if [[ "${{ inputs.kernel_version }}" == '6.6.144' ]]; then
+            echo "完整 uname：${{ env.KERNEL_UNAME }}（CONFIG_LOCALVERSION=${{ env.LOCAL_SUFFIX }}）"
+            sudo sed -i 's/-4k/${{ env.LOCAL_SUFFIX }}/g' ./common/arch/arm64/configs/gki_defconfig
+          elif [[ -n "${{ github.event.inputs.kernel_suffix }}" ]]; then
             echo "当前内核版本后缀：${{ github.event.inputs.kernel_suffix }}"
             sed -i "\$s|echo \"\\\$res\"|echo \"-${{ github.event.inputs.kernel_suffix }}\"|" ./common/scripts/setlocalversion
             sudo sed -i 's/-4k/-${{ github.event.inputs.kernel_suffix }}/g' ./common/arch/arm64/configs/gki_defconfig
@@ -1062,7 +1088,9 @@ jobs:
 
           #为AK3添加注释（调试信息）
           CLEAN_SUB_VERSION="${{ env.SUB_VERSION }}"
-          if [[ -n "${{ github.event.inputs.kernel_suffix }}" ]]; then
+          if [[ "${{ inputs.kernel_version }}" == '6.6.144' ]]; then
+            FULL_VERSION="${{ env.KERNEL_UNAME }}"
+          elif [[ -n "${{ github.event.inputs.kernel_suffix }}" ]]; then
             FULL_VERSION=${{ env.KERNEL_VERSION }}.${CLEAN_SUB_VERSION}-${{ github.event.inputs.kernel_suffix }}
           else
             FULL_VERSION=${{ env.KERNEL_VERSION }}.${CLEAN_SUB_VERSION}-${{ env.KERNEL_NAME }}

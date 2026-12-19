@@ -109,7 +109,7 @@ on:
         type: boolean
         default: false
       kernel_suffix:
-        description: "内核后缀（仅用于构建总结展示）"
+        description: "内核后缀/完整 uname（仅用于构建总结展示；6.6.144 填完整 uname）"
         required: false
         type: string
         default: ""
@@ -599,7 +599,7 @@ jobs:
               echo "| NoMount 挂载元模块 | $NOMOUNT_ROW |"
               echo "| ccache缓存更新 | $(flag "${{ inputs.ccache_update }}") |"
               echo "| ccache 调试日志 | $(flag "${{ inputs.ccache_debug }}") |"
-              echo "| 内核后缀 | $SUFFIX_ROW |"
+              echo "| 内核后缀/完整 uname | $SUFFIX_ROW |"
               echo "| 自定义构建时间 | $FB_TIME_ROW |"
             elif [ "$PROFILE" = "mi15" ]; then
               echo "| 内核构建版本 | ${{ inputs.kernel_version }} |"
@@ -614,7 +614,7 @@ jobs:
               echo "| NoMount 挂载元模块 | $NOMOUNT_ROW |"
               echo "| ccache缓存更新 | $(flag "${{ inputs.ccache_update }}") |"
               echo "| ccache 调试日志 | $(flag "${{ inputs.ccache_debug }}") |"
-              echo "| 内核后缀 | $SUFFIX_ROW |"
+              echo "| 内核后缀/完整 uname | $SUFFIX_ROW |"
               echo "| 自定义构建时间 | $FB_TIME_ROW |"
             else
               echo "| SUSFS | $SUS_ROW |"
