@@ -530,6 +530,21 @@ jobs:
             echo "已选择无内置KernelSU模式，跳过susfs配置..."
           fi
 
+      - name: 应用 Unicode 零宽绕过修复
+        if: inputs.susfs_enable
+        run: |
+          cd kernel_workspace/common
+          if ! grep -q 'ignore_init' fs/unicode/mkutf8data.c; then
+            echo "fs/unicode 已包含零宽绕过修复，跳过"
+          else
+            patch -p1 --forward < "$GITHUB_WORKSPACE/other_patch/unicode_bypass_fix_6.1+.patch"
+            if grep -q 'ignore_init' fs/unicode/mkutf8data.c; then
+              echo "::error::Unicode 零宽绕过修复应用后校验失败（mkutf8data.c 仍含 ignore_init）"
+              exit 1
+            fi
+            echo "已应用 Unicode 零宽绕过修复（fs/unicode）"
+          fi
+
       - name: 添加SUSFS 配置项
         if: inputs.susfs_enable
         run: |
