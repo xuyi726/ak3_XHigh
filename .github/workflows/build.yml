@@ -729,8 +729,8 @@ jobs:
         working-directory: ${{ env.KERNEL_ROOT }}
         run: bash "$GITHUB_WORKSPACE/scripts/ksu_uapi_sync/sync_uapi.sh" KernelSU
 
-      # 为 SukiSU-Nova builtin 启用 seccomp 过滤模式（kernel/hook/setuid_hook.c）
-      - name: 应用 SukiSU-Nova 内核兼容补丁 (seccomp 过滤模式)
+      # 为 SukiSU-Nova builtin 启用 seccomp 过滤模式并修复 selinux_hide 现有系统域误隐藏
+      - name: 应用 SukiSU-Nova 内核兼容补丁
         if: inputs.ksu_variant == 'SukiSU-Nova'
         working-directory: ${{ env.KERNEL_ROOT }}
         run: bash "$GITHUB_WORKSPACE/scripts/sukisu_nova_compat/apply.sh" KernelSU

@@ -503,7 +503,7 @@ jobs:
           cd kernel_workspace
           # builtin 与官方 main 的 UAPI 需对齐，否则管理器首页会提示"需要更新内核"
           bash "$GITHUB_WORKSPACE/scripts/ksu_uapi_sync/sync_uapi.sh" KernelSU
-          # builtin 的 seccomp 过滤模式改造
+          # builtin 的 seccomp 过滤模式与 selinux_hide 现有系统域误隐藏修复
           bash "$GITHUB_WORKSPACE/scripts/sukisu_nova_compat/apply.sh" KernelSU
 
       - name: 应用 KernelSU & SUSFS 补丁
