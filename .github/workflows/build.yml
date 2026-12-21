@@ -1788,6 +1788,7 @@ jobs:
           cp "$SRC_DIR/Image" ./
           cp "$SRC_DIR/Image.lz4" ./
           gzip -n -k -f -9 ./Image > ./Image.gz
+          python3 "$GITHUB_WORKSPACE/scripts/ak3_pkg_check.py" ./Image "$ANYKERNEL3/anykernel.sh" --with-ksu
 
       - name: 创建 AnyKernel3 压缩包
         if: inputs.artifact_upload_mode == '上传全部'

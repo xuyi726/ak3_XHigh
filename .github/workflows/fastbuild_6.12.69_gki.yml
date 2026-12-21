@@ -1002,6 +1002,11 @@ jobs:
             echo "未找到内核镜像文件，构建可能出错"
             exit 1
           fi
+          PKG_CHECK_ARGS=(./Image ./anykernel.sh --check-manifest)
+          if [[ "${{ github.event.inputs.ksu_type }}" != "none" ]]; then
+            PKG_CHECK_ARGS+=(--with-ksu)
+          fi
+          python3 "$GITHUB_WORKSPACE/scripts/ak3_pkg_check.py" "${PKG_CHECK_ARGS[@]}"
           if [[ "${{ github.event.inputs.lz4kd_enable }}" == "true" ]]; then
             cp "$GITHUB_WORKSPACE/zram.zip" ./zram.zip
           fi
