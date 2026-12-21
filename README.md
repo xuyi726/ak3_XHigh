@@ -40,7 +40,7 @@ Built upon [AnyKernel3](https://github.com/osm0sis/AnyKernel3), this repository 
 | Feature | Description |
 |:---|:---|
 |  KernelSU Variants | Supports SukiSU-Nova / BakaSU / FinaSU variants, selectable at build time |
-|  Build Channel | Release: latest **stable** upstream Release (tag commit + same-version manager), falls back to the newest official default-branch build when the upstream only ships pre-releases; Latest: pins the default-branch HEAD and picks the newest manager build matching that version, and pins the selected build's commit instead when no build matches HEAD |
+|  Manager Channel | Choose a stable or test version of the manager to build AK3 |
 |  SUSFS | Kernel-level hiding working with KSU to complete environment spoofing |
 |  ZRAM LZ4 | ZRAM Compression Algorithm Patch |
 |  BBG (Baseband Guard) | BBG patch to protect the baseband partitions from accidental wipe |
@@ -57,14 +57,13 @@ Built upon [AnyKernel3](https://github.com/osm0sis/AnyKernel3), this repository 
 3. Click **Run workflow** and fill in the parameters as needed:
    - `android_version` / `kernel_version` / `sub_level` / `os_patch_level`
    - `ksu_variant`: KernelSU variant (SukiSU-Nova / BakaSU / FinaSU)
-   - `build_channel`: build channel
-     - `正式 (Release)`: manager APK taken from the latest **stable** upstream Release (`prerelease=false`) and the kernel pinned to that release tag commit, so manager and kernel come from the same source tree; when the upstream only ships rc/pre-releases (e.g. BakaSU), the newest official default-branch build is used and pinned instead
-     - `最新 (HEAD)`: BakaSU / FinaSU pick the newest official `build-manager.yml` CI build and pin the kernel to that build's commit so kernel and manager come from the same source tree. For SukiSU-Nova, sources come from the official Forgejo host (`git.nya.shirkneko.top:20003/shirkneko/SukiSU`, `builtin` for SUSFS builds) and manager APKs (both stable releases and the rolling `manager-ci` release) are published at `codeberg.org/zako_nya/SukiSU`, pinned to the commit recorded in that Release; if unreachable, the channel falls back to the newest stable Release
-     - Both channels print the selected channel, pinned commit and manager version in the logs and the run summary
-     - No token is needed for SukiSU-Nova manager downloads: the rolling `manager-ci` Release on Codeberg is public. The former cnb.cool mirror (`cnb.cool/sukisu-nova/Release`) has been frozen by its host, so `CNB_TOKEN` is no longer read
+   - `build_channel`: manager channel
+     - `正式 (Release)` builds AK3 with the stable version of the manager.
+     - `最新 (HEAD)` builds AK3 with the test version of the manager.
+     - The run summary shows the channel and manager version. The logs include the corresponding commit.
    - Feature switches: `enable_susfs`, `use_zram`, `use_bbg`, `use_net_enhance`, `use_kpm`, etc.
 4. Once the build finishes, download the **Artifacts** from the run page:
-   - `AnyKernel3.zip` — flashable zip (recommended; flash via custom Recovery or KSU)
+   - `AnyKernel3.zip` — flashable ZIP (recommended for flashing via custom recovery or from within KSU Manager)
    - `boot.img` / `boot-gz.img` / `boot-lz4.img` — boot images for each compression format
 
 > 💡 Artifacts are uploaded as Actions Artifacts by default and are not auto-published as Releases. Failed runs additionally upload build logs (`Build-Logs`) and patch conflict records (`Rejects`) for troubleshooting.
@@ -85,7 +84,7 @@ A commit is a hash string representing the state of a repository at a certain po
 **How to get a commit hash?**
 
 - SUSFS: [susfs4ksu](https://gitlab.com/simonpunk/susfs4ksu) (GitLab → Repository → Commits)
-- SukiSU-Nova: [SukiSU-Nova](https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/commits/branch/main)（官方源码提交历史；管理器发行物见 [codeberg.org/zako_nya/SukiSU](https://codeberg.org/zako_nya/SukiSU/releases)）
+- SukiSU-Nova: [SukiSU-Nova](https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/commits/branch/main)（官方源码提交历史；发行物见 [Releases](https://git.nya.shirkneko.top:20003/shirkneko/SukiSU/releases)）
 
 ## 🛠️ Recommended After Installation
 ### 🔧 Xposed Modules

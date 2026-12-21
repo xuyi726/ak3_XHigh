@@ -156,7 +156,7 @@ jobs:
       susVer: ${{ steps.get_version.outputs.sversion }}
       # 输出3: Manager 实测版本号
       managerVer: ${{ steps.add_KSU.outputs.managerVer }}
-      # 输出4: 内核侧对齐用的提交 SHA（正式通道=Release 标签提交；最新通道=空）
+      # 输出4: 内核侧对齐用的提交 SHA（Release 标签或管理器构建提交）
       ksuCommit: ${{ steps.add_KSU.outputs.ksuCommit }}
       # 输出5: 正式通道选用的 Release 标签
       channelTag: ${{ steps.add_KSU.outputs.channelTag }}
@@ -241,32 +241,20 @@ jobs:
           echo "sversion=$SUS_VERSION" >> $GITHUB_OUTPUT
 
       # ==================== 构建通道 ====================
-      # 正式：管理器取官方「正式版」Release（prerelease=false，标签提交 + 该 Release 的 APK）；
-      #       上游没有正式版 Release 时（如 BakaSU 只有 rc 预发布），
-      #       改用官方默认分支最新上传构建，内核仍锁定该构建提交
-      # 最新：管理器取与默认分支 HEAD 版本一致的最新构建（不限分支），内核锁定该 HEAD；
-      #       BakaSU/FinaSU 直接取 build-manager.yml 最新构建，内核锁定该构建提交
+      # 正式：取官方正式版 Release 的 APK 和标签提交。
+      # 最新：SukiSU-Nova 取 manager-ci，BakaSU 取 main 最新上传的 Manager-release。
       - name: 选择管理器来源（构建通道）
+        if: inputs.kernelsu_variant != 'SukiSU-Nova'
         run: |
 
           CHANNEL_RAW="${{ inputs.build_channel }}"
           case "$CHANNEL_RAW" in
-            最新*|latest*|HEAD*) CHANNEL_KIND="latest"; PIN_MODE="head" ;;
-            *)                   CHANNEL_KIND="release"; PIN_MODE="pin" ;;
+            最新*|测试*|latest*|test*|HEAD*) CHANNEL_KIND="latest"; PIN_MODE="head" ;;
+            *)                               CHANNEL_KIND="release"; PIN_MODE="pin" ;;
           esac
           echo "构建通道: $CHANNEL_RAW -> $CHANNEL_KIND (pin_mode=$PIN_MODE)"
 
-          # 上游仓库：SukiSU-Nova 源码在官方 Forgejo（git.nya.shirkneko.top:20003/shirkneko/SukiSU），
-          # 发行物 APK（正式版与滚动 manager-ci）统一托管在 codeberg.org/zako_nya/SukiSU
-          # （Forgejo 侧 Release 仅保留指向 Codeberg 的跳转链接，不附带 APK）。
           case "${{ inputs.kernelsu_variant }}" in
-            "SukiSU-Nova")
-              REPO="shirkneko/SukiSU"
-              PREF="universal"
-              API_BASE="https://codeberg.org/api/v1/repos/zako_nya/SukiSU"
-              GIT_URL="https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git"
-              AUTH_HEADER=""
-              ;;
             "BakaSU")
               REPO="Baka-SU/BakaSU"
               PREF="arm64"
@@ -292,36 +280,16 @@ jobs:
           } >> "$GITHUB_ENV"
 
           if [ "$CHANNEL_KIND" != "release" ]; then
-            if [ "${{ inputs.kernelsu_variant }}" = "SukiSU-Nova" ]; then
-              CB_CODE=$(curl -s -o /dev/null -w "%{http_code}" --max-time 20 \
-                "https://codeberg.org/api/v1/repos/zako_nya/SukiSU/releases/tags/manager-ci" 2>/dev/null || true)
-              [ -n "$CB_CODE" ] || CB_CODE=000
-              if [ "$CB_CODE" = "200" ]; then
-                echo "Codeberg manager-ci Release 可访问"
-              else
-                echo "::warning title=最新通道回退::Codeberg manager-ci Release 返回 HTTP $CB_CODE，本次改用正式版 Release"
-                CHANNEL_KIND="release"; PIN_MODE="pin"
-                echo "CHANNEL_KIND=$CHANNEL_KIND" >> "$GITHUB_ENV"
-                echo "PIN_MODE=$PIN_MODE" >> "$GITHUB_ENV"
-              fi
-            fi
-            if [ "$CHANNEL_KIND" != "release" ]; then
-              echo "最新通道：管理器取最新 CI 构建，内核锁定该构建提交"
-              exit 0
-            fi
+            echo "最新通道：内核对齐所选管理器的构建提交"
+            exit 0
           fi
 
           # ---------- 正式通道：解析官方 Release ----------
           REL_JSON=""
           for ATTEMPT in 1 2 3; do
-            if [ -n "${AUTH_HEADER:-}" ]; then
-              REL_JSON=$(curl -s --fail --max-time 30 -H "$AUTH_HEADER" \
-                -H "Accept: application/vnd.github+json" \
-                "$API_BASE/releases?per_page=40&limit=40") && [ -n "$REL_JSON" ] && break
-            else
-              REL_JSON=$(curl -s --fail --max-time 30 \
-                "$API_BASE/releases?limit=40") && [ -n "$REL_JSON" ] && break
-            fi
+            REL_JSON=$(curl -s --fail --max-time 30 -H "$AUTH_HEADER" \
+              -H "Accept: application/vnd.github+json" \
+              "$API_BASE/releases?per_page=40&limit=40") && [ -n "$REL_JSON" ] && break
             echo "获取 $REPO 的 Release 列表失败，重试 ($ATTEMPT/3)..."
             REL_JSON=""
             sleep 5
@@ -329,15 +297,12 @@ jobs:
 
           # 选择规则：
           #   1) 跳过草稿与滚动发布标签（manager-ci / nightly / latest 等，其内容始终是最新 CI 产物）
-          #   2) APK 排除 debug / spoofed；SukiSU-Nova 的发行物在 Codeberg，正式版不带 APK 时走最新通道，
-          #      发行物在 Codeberg、正式版通常不带 APK，这类 Release 也必须保留，否则会把旧的有附件 Release 当成最新正式版
+          #   2) 只保留带 APK 资产的 Release（排除 debug / spoofed 包）
           #   3) 只接受正式版（prerelease=false）：rc / beta 等预发布属于"最新"范畴，正式通道不取
-          #   4) ABI 偏好：BakaSU 取 arm64-v8a，其余优先 universal
+          #   4) BakaSU 只取手机端 arm64-v8a，排除同一 Release 中的 Wear 版本
           PICK=""
           if [ -n "$REL_JSON" ]; then
-            ALLOW_EMPTY_APK=false
-            [ "${{ inputs.kernelsu_variant }}" = "SukiSU-Nova" ] && ALLOW_EMPTY_APK=true
-            PICK=$(printf '%s' "$REL_JSON" | jq -r --arg pref "$PREF" --argjson allow_empty "$ALLOW_EMPTY_APK" '
+            PICK=$(printf '%s' "$REL_JSON" | jq -r --arg pref "$PREF" '
               [ .[] | select(.draft == false) ]
               | map(. + { _ts: (.published_at // .created_at // "") })
               | sort_by(._ts) | reverse
@@ -345,7 +310,8 @@ jobs:
                   _rolling: (.tag_name | test("(?i)^(manager-ci|manager_ci|nightly|latest|ci)$")),
                   _apks: [ .assets[]?
                            | select(.name | test("\\.apk$"; "i"))
-                           | select(.name | test("(?i)debug|spoofed") | not) ]
+                           | select(.name | test("(?i)debug|spoofed") | not)
+                           | select($pref != "arm64" or (.name | test("^BakaSU_.*_[0-9]+-arm64-v8a-release\\.apk$"))) ]
                 })
               | map(. + {
                   _apks: (._apks | sort_by(
@@ -354,37 +320,24 @@ jobs:
                     elif (.name | test("(?i)arm64")) then 2
                     else 3 end))
                 })
-              | map(select((._rolling | not) and (((._apks | length) > 0) or $allow_empty)))
+              | map(select((._rolling | not) and ((._apks | length) > 0)))
               | map(select(.prerelease | not))
               | .[0] as $p
               | if $p then
-                  [ $p.tag_name, ( $p.prerelease | tostring ), ($p._apks[0].name // ""), ($p._apks[0].browser_download_url // "") ] | @tsv
+                  [ $p.tag_name, ( $p.prerelease | tostring ), $p._apks[0].name, $p._apks[0].browser_download_url ] | @tsv
                 else empty end
             ')
           fi
 
           if [ -z "$PICK" ]; then
-            # SukiSU-Nova 上游正式版不带 APK、发行物只有 Codeberg 的 manager-ci 滚动 Release，
-            # 直接切到最新通道，由 get-ksu-manager.sh 从 Codeberg 取包并按构建提交锁定内核。
-            if [ "${{ inputs.kernelsu_variant }}" = "SukiSU-Nova" ]; then
-              echo "::notice::SukiSU-Nova 走最新通道（Codeberg manager-ci）"
-              CHANNEL_KIND="latest"
-              PIN_MODE="head"
-              {
-                echo "CHANNEL_KIND=$CHANNEL_KIND"
-                echo "PIN_MODE=$PIN_MODE"
-                echo "MANAGER_SOURCE=ci"
-              } >> "$GITHUB_ENV"
-              exit 0
-            fi
-            echo "::notice::$REPO 没有可用的正式版 Release（仅预发布或未附 APK），改用官方默认分支最新上传构建（内核仍锁定该提交）"
+            echo "::notice::$REPO 没有可用的正式版 Release APK"
             exit 0
           fi
 
           IFS=$'\t' read -r REL_TAG REL_PRE REL_APK_NAME REL_APK_URL <<< "$PICK"
 
           # 解析 Release 标签对应的提交（优先本地克隆，回退远端查询）
-          REL_COMMIT=$(git -C KernelSU rev-parse "${REL_TAG}^{commit}" 2>/dev/null || true)
+          REL_COMMIT=$(git -C KernelSU rev-parse --verify --quiet "refs/tags/${REL_TAG}^{commit}" || true)
           if [ -z "$REL_COMMIT" ]; then
             # annotated tag 需解引用，否则拿到的是标签对象而非提交
             REL_COMMIT=$(git ls-remote "$GIT_URL" "refs/tags/${REL_TAG}^{}" 2>/dev/null | awk '{print $1}')
@@ -393,7 +346,7 @@ jobs:
             REL_COMMIT=$(git ls-remote "$GIT_URL" "refs/tags/${REL_TAG}" 2>/dev/null | awk '{print $1}')
           fi
           if [ -z "$REL_COMMIT" ]; then
-            echo "::warning title=正式通道回退::无法解析 Release $REL_TAG 对应的提交，改用官方默认分支最新上传构建"
+            echo "::warning::无法解析 Release $REL_TAG 对应的提交"
             exit 0
           fi
 
@@ -405,7 +358,7 @@ jobs:
             echo "REL_APK_URL=$REL_APK_URL"
           } >> "$GITHUB_ENV"
 
-          echo "正式通道：Release $REL_TAG (${REL_COMMIT:0:8})，管理器 ${REL_APK_NAME:-无 APK 附件，仅锁定对应内核提交}"
+          echo "正式通道：Release $REL_TAG (${REL_COMMIT:0:8})，管理器 $REL_APK_NAME"
 
       - name: 添加 KernelSU
         id: add_KSU
@@ -480,8 +433,8 @@ jobs:
           CHANNEL_KIND="${CHANNEL_KIND:-}"
           if [ -z "$CHANNEL_KIND" ]; then
             case "${{ inputs.build_channel }}" in
-              最新*|latest*|HEAD*) CHANNEL_KIND="latest" ;;
-              *)                   CHANNEL_KIND="release" ;;
+              最新*|测试*|latest*|test*|HEAD*) CHANNEL_KIND="latest" ;;
+              *)                               CHANNEL_KIND="release" ;;
             esac
           fi
 
