@@ -587,7 +587,7 @@ jobs:
               if ! grep -q 'source "drivers/kernelsu/Kconfig"' "$DRIVER_DIR/Kconfig"; then
                 sed -i "/endmenu/i source \"drivers/kernelsu/Kconfig\"" "$DRIVER_DIR/Kconfig"
               fi
-              # 注入 FinaSU 官方管理器签名证书到内核第二信任槽，再固定版本品牌名
+              # 注入 FinaSU 官方管理器签名证书到内核第二信任槽
               GH_TOKEN="${{ secrets.GITHUB_TOKEN }}" \
                 bash "$GITHUB_WORKSPACE/scripts/finasu_compat/inject_cert.sh" KernelSU/kernel/Kbuild
               bash "$GITHUB_WORKSPACE/scripts/ksu_post_setup.sh" KernelSU finasu
@@ -1469,12 +1469,6 @@ jobs:
           CONFIG_TMPFS_XATTR=y
           CONFIG_TMPFS_POSIX_ACL=y
           EOF
-
-          # BakaSU 上游改名后 Kconfig 默认值去掉了 @%REPO_NAME%，显式加回模板，
-          # 配合 ksu_post_setup.sh 的 REPO_NAME := xuyi 改写，管理器才能显示 @xuyi 后缀
-          if [ "${{ inputs.ksu_variant }}" == "BakaSU" ]; then
-            echo 'CONFIG_KSU_FULL_NAME_FORMAT="%TAG_NAME%-%COMMIT_SHA%@%REPO_NAME%"' >> "$DEFCONFIG"
-          fi
 
           if [ "${{ inputs.ksu_variant }}" == "SukiSU-Nova" ] || [ "${{ inputs.ksu_variant }}" == "BakaSU" ]; then
             if [[ "${{ inputs.use_kpm }}" == enabled* ]] || [[ "${{ inputs.use_kpm }}" == patched* ]]; then
