@@ -10,6 +10,8 @@ from datetime import datetime
 
 REPO_URL = "https://android.googlesource.com/kernel/common"
 BASE_URL = f"{REPO_URL}/+/refs/heads"
+# AOSP 提前创建的占位分支指向 kernel/common 的空初始提交，尚无 Makefile。
+EMPTY_INITIAL_COMMIT = "648e13791289125f4447184856d1b211f32d5daf"
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(SCRIPT_DIR)
 DATA_DIR = os.path.join(PROJECT_ROOT, "data")
@@ -84,8 +86,9 @@ def list_remote_branches() -> set[str] | None:
         return None
     branches = set()
     for line in out.splitlines():
-        if "\trefs/heads/" in line:
-            branches.add(line.split("\trefs/heads/", 1)[1].strip())
+        commit, sep, branch = line.partition("\trefs/heads/")
+        if sep and commit != EMPTY_INITIAL_COMMIT:
+            branches.add(branch.strip())
     return branches or None
 
 
