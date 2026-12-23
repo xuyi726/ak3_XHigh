@@ -60,12 +60,14 @@ def try_fetch(url: str, attempts: int = 3) -> str | None:
             with urllib.request.urlopen(url, timeout=20) as resp:
                 return base64.b64decode(resp.read()).decode("utf-8", errors="replace")
         except urllib.error.HTTPError as e:
-            if e.code == 404 or attempt == attempts:
+            if e.code == 404:
                 return None
-            time.sleep(attempt)
-        except ERRORS:
             if attempt == attempts:
-                return None
+                raise
+            time.sleep(attempt)
+        except ERRORS as exc:
+            if attempt == attempts:
+                raise RuntimeError(f"请求失败: {url}: {exc}") from exc
             time.sleep(attempt)
     return None
 
@@ -119,6 +121,8 @@ def fetch_makefile(android_ver: str, kernel_ver: str, date: str,
         if text is not None:
             return text
         time.sleep(0.3)
+    if remote_branches is not None:
+        raise RuntimeError(f"已发现分支 {branch}，但未找到 Makefile")
     return None
 
 
@@ -129,7 +133,10 @@ def fetch_lts(android_ver: str, kernel_ver: str,
     if remote_branches is not None and lts_branch not in remote_branches:
         return None
     url = f"{BASE_URL}/{lts_branch}/Makefile?format=TEXT"
-    return try_fetch(url)
+    text = try_fetch(url)
+    if text is None and remote_branches is not None:
+        raise RuntimeError(f"已发现分支 {lts_branch}，但未找到 Makefile")
+    return text
 
 
 def parse_version(makefile_text: str) -> tuple[str, str, str] | None:

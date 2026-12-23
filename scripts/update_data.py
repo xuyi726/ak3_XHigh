@@ -65,8 +65,7 @@ def update_target(android_ver: str, kernel_ver: str,
 
             ver = parse_version(text)
             if ver is None:
-                print("parse failed, skip")
-                continue
+                raise ValueError(f"{label} 的 Makefile 版本解析失败")
 
             version, patchlevel, sublevel = ver
             detail = f"{version}.{patchlevel}.{sublevel}"
@@ -87,17 +86,16 @@ def update_target(android_ver: str, kernel_ver: str,
     else:
         ver = parse_version(lts_text)
         if ver is None:
-            print("parse failed, skip")
+            raise ValueError(f"{lts_label} 的 Makefile 版本解析失败")
+        version, patchlevel, sublevel = ver
+        lts_value = f"{version}.{patchlevel}.{sublevel}"
+        old_lts = data.get("lts")
+        if old_lts != lts_value:
+            changed = True
+            print(f"-> {lts_value} (was {old_lts})")
         else:
-            version, patchlevel, sublevel = ver
-            lts_value = f"{version}.{patchlevel}.{sublevel}"
-            old_lts = data.get("lts")
-            if old_lts != lts_value:
-                changed = True
-                print(f"-> {lts_value} (was {old_lts})")
-            else:
-                print(f"-> {lts_value} (unchanged)")
-            data["lts"] = lts_value
+            print(f"-> {lts_value} (unchanged)")
+        data["lts"] = lts_value
 
     # 保存
     data["entries"] = entries
@@ -132,9 +130,7 @@ def main():
 if __name__ == "__main__":
     import sys
     try:
-        changed = main()
+        main()
     except Exception as e:
         print(f"\nFATAL: {e}", file=sys.stderr)
         sys.exit(1)
-    # Exit 0 = data changed, 2 = no changes (both are success)
-    sys.exit(0 if changed else 2)

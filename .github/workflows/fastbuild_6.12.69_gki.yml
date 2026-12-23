@@ -96,12 +96,7 @@ on:
         type: boolean
         default: 'false'
       ccache_update:
-        description: '更新ccache缓存(将本次编译生成的ccache缓存覆盖至仓库缓存，在更改编译配置、源码或需要刷新缓存时开启)'
-        required: true
-        type: boolean
-        default: 'false'
-      ccache_debug:
-        description: '是否上传 Ccache调试日志(用于调试, 无需要不必开启)'
+        description: '更新ccache缓存(构建成功后保存新版ccache缓存，在更改编译配置、源码或需要刷新缓存时开启)'
         required: true
         type: boolean
         default: 'false'
@@ -143,7 +138,6 @@ jobs:
       use_adios: ${{ inputs.adios_enable }}
       use_nomount: ${{ inputs.use_nomount }}
       ccache_update: ${{ inputs.ccache_update }}
-      ccache_debug: ${{ inputs.ccache_debug }}
       kernel_suffix: ${{ inputs.kernel_suffix }}
       droidspaces_mode: ${{ inputs.droidspaces_enable }}
       build_time: ${{ inputs.build_time || '' }}
@@ -225,12 +219,15 @@ jobs:
           echo "CCACHE_REAL_KEY=$CCACHE_REAL_KEY" >> $GITHUB_ENV
 
       - name: 载入当前版本内核的 ccache缓存
-        uses: actions/cache@v5
+        uses: actions/cache/restore@v5
         id: ccache-restore
         with:
           path: ${{ env.CCACHE_DIR }}
-          key: ${{ env.CCACHE_REAL_KEY }}-${{ runner.os }}-${{ github.ref_name }}
+          # 每次刷新使用独立键，优先恢复本分支最新缓存，兼容旧的固定键。
+          key: ${{ env.CCACHE_REAL_KEY }}-${{ runner.os }}-${{ github.ref_name }}-run-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            ${{ env.CCACHE_REAL_KEY }}-${{ runner.os }}-${{ github.ref_name }}-run-
+            ${{ env.CCACHE_REAL_KEY }}-${{ runner.os }}-${{ github.ref_name }}
             ${{ env.CCACHE_REAL_KEY }}-${{ runner.os }}-
             ${{ env.CCACHE_REAL_KEY }}-
 
@@ -260,18 +257,6 @@ jobs:
             echo "公共 ccache 中未找到对应的 ccache 文件，将进行全量全新编译..."
           fi
 
-      - name: 清除旧 ccache 缓存
-        if: inputs.ccache_update
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          echo "正在清除仓库中的旧 ccache 缓存..."
-          if gh cache delete ${{ env.CCACHE_REAL_KEY }}-${{ runner.os }}-${{ github.ref_name }} -R ${{ github.repository }}; then
-            echo "成功删除旧的 ccache 缓存！"
-          else
-            echo "旧缓存不存在或已被清理！"
-          fi
-      
       - name: 初始化并配置ccache
         run: |
           # 设置ccache环境变量
@@ -295,7 +280,7 @@ jobs:
           ccache -s
           
           # 如果缓存恢复命中，显示详细信息
-          if [ "${{ steps.ccache-restore.outputs.cache-hit }}" == 'true' ]; then
+          if [ "${{ steps.ccache-restore.outputs.cache-matched-key != '' }}" == 'true' ]; then
             echo "ccache缓存命中详情:"
             ccache -sv
           fi
@@ -858,7 +843,6 @@ jobs:
           echo "Bindgen版本: $BINDGEN_VERSION"
           pahole_version=$(pahole --version 2>/dev/null | head -n1); [ -z "$pahole_version" ] && echo "pahole版本：未安装" || echo "pahole版本：$pahole_version"
           
-          export CCACHE_LOGFILE="${{ github.workspace }}/kernel_workspace/ccache.log"
           export CCACHE_COMPILERCHECK="none"
           export CCACHE_BASEDIR="${{ github.workspace }}"
           export CCACHE_NOHASHDIR="true"
@@ -971,25 +955,11 @@ jobs:
           echo "--- 编译后环境文件时间戳: ---"
           LD_PRELOAD=$PRELOAD_LIBS stat ./Makefile
           echo "内核编译完成！"
-          if [[ "${{ github.event.inputs.ccache_debug }}" == "true" ]]; then
-            echo "正在打包ccache日志及调试信息..."
-            cd ..
-            cp ./common/out/vmlinux.symvers ./vmlinux.symvers
-            cp ./common/out/.config ./config
-            zip -r9 debug.zip ccache.log config vmlinux.symvers
-          fi
           echo "ccache状态："
           ccache -s
           echo "编译后空间:"
           df -h
 
-      - name: 保存新的 ccache 缓存
-        if: inputs.ccache_update || steps.ccache-restore.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v5
-        with:
-          path: ${{ env.CCACHE_DIR }}
-          key: ${{ env.CCACHE_REAL_KEY }}-${{ runner.os }}-${{ github.ref_name }}
-         
       - name: 克隆 AnyKernel3 并打包
         run: |
           cd kernel_workspace
@@ -1043,16 +1013,16 @@ jobs:
           echo "NoMount: ${{ github.event.inputs.use_nomount }}" >> ./ak3.log
           zip -z "../$AK3_ZIP" < ./ak3.log
 
-      - name: 上传 Ccache 调试日志
-        if: always() && inputs.ccache_debug
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ github.workspace }}/kernel_workspace/debug.zip
-          archive: false
-
       - name: 上传 ZIP 工件
         uses: actions/upload-artifact@v7
         with:
           name: ${{ env.AK3_NAME }}-AnyKernel3
           path: ${{ github.workspace }}/kernel_workspace/*-AnyKernel3.zip
           archive: false
+
+      - name: 保存新的 ccache 缓存
+        if: inputs.ccache_update || !startsWith(steps.ccache-restore.outputs.cache-matched-key, format('{0}-{1}-{2}-run-', env.CCACHE_REAL_KEY, runner.os, github.ref_name))
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ steps.ccache-restore.outputs.cache-primary-key }}

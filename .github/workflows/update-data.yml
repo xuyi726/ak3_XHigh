@@ -35,13 +35,7 @@ jobs:
 
       - name: Run incremental update
         working-directory: scripts
-        run: |
-          # Exit 0 = data changed, 2 = no changes, 1 = real error
-          python update_data.py && exit_code=0 || exit_code=$?
-          if [ $exit_code -eq 1 ]; then
-            echo "::error::update_data.py failed with an error"
-            exit 1
-          fi
+        run: python update_data.py
 
       - name: Refresh custom workflow choices
         working-directory: scripts
