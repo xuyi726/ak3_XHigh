@@ -6,12 +6,12 @@
 #
 # 用法：KERNEL_ROOT=<含 common/ 的内核工作区> DEFCONFIG=<gki_defconfig 路径> \
 #         bash scripts/nomount_setup.sh
-# 可选：NOMOUNT_REF 指定检出的分支 / 标签 / 提交，默认 dev。
+# 可选：NOMOUNT_REF 指定检出的分支 / 标签 / 提交，默认 master。
 set -euo pipefail
 
 : "${KERNEL_ROOT:?需要 KERNEL_ROOT（含 common/ 的内核工作区）}"
 : "${DEFCONFIG:?需要 DEFCONFIG（gki_defconfig 路径）}"
-NOMOUNT_REF="${NOMOUNT_REF:-dev}"
+NOMOUNT_REF="${NOMOUNT_REF:-master}"
 
 COMMON="$KERNEL_ROOT/common"
 DEFCONFIG="$(readlink -f "$DEFCONFIG")"
