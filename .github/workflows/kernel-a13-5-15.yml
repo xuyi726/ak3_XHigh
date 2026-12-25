@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       kernelsu_variant:
-        description: "KernelSU 变体（原版 KernelSU 和 KernelSU-Next 自动跳过 SUSFS、KPM）"
+        description: "KernelSU 变体（原版 KernelSU 和 KernelSU-Next 自动跳过 KPM）"
         required: true
         type: choice
         options:

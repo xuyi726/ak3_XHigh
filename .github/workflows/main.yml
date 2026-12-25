@@ -34,7 +34,7 @@ on:
 
       # ==================== KernelSU 配置 ====================
       kernelsu_variant:
-        description: "KernelSU 变体（原版 KernelSU 和 KernelSU-Next 自动跳过 SUSFS、KPM）"
+        description: "KernelSU 变体（原版 KernelSU 和 KernelSU-Next 自动跳过 KPM）"
         type: choice
         options:
           - SukiSU-Nova
@@ -454,8 +454,10 @@ jobs:
           fi
           SUS_VER="${{ needs.get-manager.outputs.susVer }}"
           echo "KSU_VER=$KSU_VER" >> $GITHUB_ENV
-          if [[ "$KSU_NAME" == KernelSU || "$KSU_NAME" == KernelSU-Next ]]; then
+          if [[ "${{ inputs.cancel_susfs }}" == true ]]; then
             SUS_VER="未启用"
+          elif [[ -z "$SUS_VER" ]]; then
+            SUS_VER="已启用（版本未知）"
           fi
           echo "SUS_VER=$SUS_VER" >> $GITHUB_ENV
 
@@ -485,25 +487,21 @@ jobs:
           # 网络增强 (BBRv3 / IPSet / Qdisc / CIFS)
           echo "NET_ENHANCE_STATUS=${{ inputs.use_net_enhance && '开启' || '未开启' }}" >> $GITHUB_ENV
 
-          if [[ "$KSU_NAME" == KernelSU || "$KSU_NAME" == KernelSU-Next ]]; then
-            echo "HOOK_TYPE=上游默认" >> $GITHUB_ENV
-            echo "MOUNT_TYPE=上游默认" >> $GITHUB_ENV
-            echo "RELEASE_NAME=GKI Kernel: $KSU_NAME $KSU_VER" >> $GITHUB_ENV
-            echo "RELEASE_HEADER=**$KSU_NAME $KSU_VER**" >> $GITHUB_ENV
-            exit 0
-          fi
-          echo "HOOK_TYPE=SUSFS Inline Hooks" >> $GITHUB_ENV
-
-          # Mount 类型（FinaSU 使用 metamodule 模块架构）
-          if [ "${{ inputs.kernelsu_variant }}" == "FinaSU" ]; then
-            echo "MOUNT_TYPE=Metamodule" >> $GITHUB_ENV
+          if [[ "${{ inputs.cancel_susfs }}" == true ]]; then
+            echo "HOOK_TYPE=上游默认" >> "$GITHUB_ENV"
+            echo "RELEASE_NAME=GKI Kernel: $KSU_NAME $KSU_VER" >> "$GITHUB_ENV"
+            echo "RELEASE_HEADER=**$KSU_NAME $KSU_VER**" >> "$GITHUB_ENV"
           else
-            echo "MOUNT_TYPE=Magic Mount" >> $GITHUB_ENV
+            echo "HOOK_TYPE=SUSFS Inline Hooks" >> "$GITHUB_ENV"
+            echo "RELEASE_NAME=GKI Kernel: $KSU_NAME $KSU_VER + SUSFS $SUS_VER" >> "$GITHUB_ENV"
+            echo "RELEASE_HEADER=**$KSU_NAME $KSU_VER** + **SUSFS $SUS_VER**" >> "$GITHUB_ENV"
           fi
 
-          # 发布标题与正文标题
-          echo "RELEASE_NAME=GKI Kernel: ${KSU_NAME} ${KSU_VER} + SUSFS ${SUS_VER}" >> $GITHUB_ENV
-          echo "RELEASE_HEADER=**${KSU_NAME} ${KSU_VER}** + **SUSFS ${SUS_VER}**" >> $GITHUB_ENV
+          case "$KSU_NAME" in
+            KernelSU|KernelSU-Next) echo "MOUNT_TYPE=上游默认" ;;
+            FinaSU) echo "MOUNT_TYPE=Metamodule" ;;
+            *) echo "MOUNT_TYPE=Magic Mount" ;;
+          esac >> "$GITHUB_ENV"
 
       # ==================== 验证构建状态 ====================
       # 确保所有选中的构建任务都成功完成
@@ -606,7 +604,7 @@ jobs:
       # ==================== 获取 SUSFS 提交信息 ====================
       # 获取各版本 SUSFS 的 Git 提交信息
       - name: 获取 SUSFS 提交信息
-        if: inputs.kernelsu_variant != 'KernelSU' && inputs.kernelsu_variant != 'KernelSU-Next'
+        if: ${{ !inputs.cancel_susfs }}
         run: |
           GITLAB_OWNER="simonpunk"
           GITLAB_REPO="susfs4ksu"
@@ -618,7 +616,10 @@ jobs:
           )
           for var_name in "${!BRANCH_MAP[@]}"; do
             branch_name="${BRANCH_MAP[$var_name]}"
-            COMMIT_HASH=$(git ls-remote https://gitlab.com/$GITLAB_OWNER/$GITLAB_REPO.git refs/heads/$branch_name | awk '{ print $1 }')
+            COMMIT_HASH=$(bash scripts/susfs_fixes/ref.sh "$KSU_NAME" "$KSU_REF" "$branch_name" config/config)
+            if [[ -z "$COMMIT_HASH" ]]; then
+              COMMIT_HASH=$(git ls-remote https://gitlab.com/$GITLAB_OWNER/$GITLAB_REPO.git refs/heads/$branch_name | awk '{ print $1 }')
+            fi
             if [[ -n "$COMMIT_HASH" ]]; then
               COMMIT_URL="https://gitlab.com/$GITLAB_OWNER/$GITLAB_REPO/-/commit/$COMMIT_HASH"
               echo "COMMIT_HASH_${var_name}=$COMMIT_HASH" >> "$GITHUB_ENV"
@@ -680,7 +681,7 @@ jobs:
           SUSFS_FOOTER=""
           SUSFS_ASSET=""
           CHECK_ITEMS="root 和模块"
-          if [[ "$KSU_NAME" != KernelSU && "$KSU_NAME" != KernelSU-Next ]]; then
+          if [[ "${{ inputs.cancel_susfs }}" != true ]]; then
             SUSFS_REFS=$(printf '**SUSFS4KSU**\n\n%s' "$(cat susfs_commits.md)")
             SUSFS_ASSET='| `susfs-*.zip` | SUSFS 配套模块 |'
             CHECK_ITEMS="root、模块和 SUSFS"
@@ -769,7 +770,7 @@ jobs:
       # 根据 SUSFS 版本生成递增的发布标签
       - name: 生成版本标签
         run: |
-          if [[ "$KSU_NAME" == KernelSU || "$KSU_NAME" == KernelSU-Next ]]; then
+          if [[ "${{ inputs.cancel_susfs }}" == true || "$KSU_NAME" == KernelSU || "$KSU_NAME" == KernelSU-Next ]]; then
             echo "NEW_TAG=$KSU_NAME-$KSU_VER-r$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
             exit 0
           fi
@@ -780,10 +781,10 @@ jobs:
             SUS_VERSION="1.0.0"
           fi
 
-          # 原版和 Next 的标签独立编号，不应重置其他变体的发布序号。
+          # 只在 SUSFS 版本标签中查找上一版，排除按变体独立编号的标签。
           FULL_TAG=""
           for i in 1 2 3; do
-            FULL_TAG=$(gh api "repos/$REPO_OWNER/$REPO_NAME/tags?per_page=100" --jq '[.[].name | select(startswith("KernelSU-") | not)][0] // empty' 2>/dev/null) && [ -n "$FULL_TAG" ] && break
+            FULL_TAG=$(gh api "repos/$REPO_OWNER/$REPO_NAME/tags?per_page=100" --jq '[.[].name | select(test("^v?[0-9]"))][0] // empty' 2>/dev/null) && [ -n "$FULL_TAG" ] && break
             FULL_TAG=""
             sleep 3
           done

@@ -2,7 +2,10 @@
 # -*- coding: utf-8 -*-
 """打包前校验内核完整性与 AnyKernel3 模板完整性。"""
 
+from __future__ import annotations
+
 import argparse
+import gzip
 import hashlib
 import re
 import subprocess
@@ -23,7 +26,28 @@ def fail(msg: str) -> None:
     sys.exit(1)
 
 
-def check_image(image_path: Path, with_ksu: bool) -> None:
+def check_susfs(data: bytes, expected: str, config: Path | None) -> None:
+    # 优先检查成品中的 IKCONFIG。快速构建也保留了最终 .config。
+    start = data.find(b"IKCFG_ST\x1f\x8b")
+    if start >= 0:
+        end = data.find(b"IKCFG_ED", start + 8)
+        if end < 0:
+            fail("Image 中的 IKCONFIG 不完整")
+        payload = gzip.decompress(data[start + 8:end])
+    elif config is not None:
+        payload = config.read_bytes()
+    else:
+        print("::warning::Image 未嵌入 IKCONFIG，无法复核 SUSFS 配置")
+        return
+    enabled = b"CONFIG_KSU_SUSFS=y" in payload.splitlines()
+    if enabled != (expected == "true"):
+        fail(f"SUSFS 开关为 {expected}，实际内核配置为 {enabled}，停止打包")
+    print(f"SUSFS 配置校验通过 ({expected})")
+
+
+def check_image(
+    image_path: Path, with_ksu: bool, susfs: str | None = None, config: Path | None = None
+) -> None:
     if not image_path.is_file():
         fail(f"未找到内核镜像: {image_path}")
     data = image_path.read_bytes()
@@ -33,6 +57,8 @@ def check_image(image_path: Path, with_ksu: bool) -> None:
         fail("内核镜像 ARM64 头魔数校验失败")
     if b"Linux version " not in data:
         fail("内核镜像缺少 Linux version 标识")
+    if susfs is not None:
+        check_susfs(data, susfs, config)
     if with_ksu:
         ok = any(
             hashlib.sha256(b"k:" + m.group(1)).hexdigest() == _ABI_SIG
@@ -67,9 +93,11 @@ def main() -> None:
     parser.add_argument("script", type=Path)
     parser.add_argument("--with-ksu", action="store_true")
     parser.add_argument("--check-manifest", action="store_true")
+    parser.add_argument("--susfs", choices=("true", "false"))
+    parser.add_argument("--config", type=Path)
     args = parser.parse_args()
 
-    check_image(args.image, args.with_ksu)
+    check_image(args.image, args.with_ksu, args.susfs, args.config)
     check_script(args.script, args.check_manifest)
     print("AnyKernel3 打包前镜像与脚本校验通过")
 

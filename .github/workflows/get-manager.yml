@@ -15,7 +15,7 @@ on:
         type: string
         default: "正式 (Release)"
       cancel_susfs:
-        description: "禁用 SUSFS（仅用于构建总结展示）"
+        description: "禁用 SUSFS 并跳过配套模块"
         required: false
         type: boolean
         default: false
@@ -149,7 +149,7 @@ jobs:
       # 输出1: KSU版本号
       ksuVer: ${{ steps.get_version.outputs.kversion }}
       # 输出2: SUSFS版本号
-      susVer: ${{ steps.get_version.outputs.sversion }}
+      susVer: ${{ steps.get_susfs_version.outputs.sversion }}
       # 输出3: Manager 实测版本号
       managerVer: ${{ steps.add_KSU.outputs.managerVer }}
       # 输出4: 内核侧对齐用的提交 SHA（Release 标签或管理器构建提交）
@@ -179,7 +179,7 @@ jobs:
           restore-keys: |
             ksu-mgr-
 
-      - name: 获取 KSU & SUSFS 版本
+      - name: 获取 KSU 版本
         id: get_version
         run: |
 
@@ -230,18 +230,7 @@ jobs:
           echo $KSU_VERSION
           echo "KSU_VERSION=$KSU_VERSION" >> $GITHUB_ENV
 
-          if [[ "${{ inputs.kernelsu_variant }}" == KernelSU || "${{ inputs.kernelsu_variant }}" == KernelSU-Next ]]; then
-            echo "kversion=$KSU_VERSION" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # 计算SUSFS版本号
-          INFO="https://gitlab.com/simonpunk/susfs4ksu/-/raw/gki-android14-6.1/ksu_module_susfs/module.prop"
-          SUS_VERSION=$(curl -s $INFO | awk -F '=' '$1 == "version" { print $2 }')
-          echo $SUS_VERSION
-
-          # 导出这两个值给release
-          echo "kversion=$KSU_VERSION" >> $GITHUB_OUTPUT
-          echo "sversion=$SUS_VERSION" >> $GITHUB_OUTPUT
+          echo "kversion=$KSU_VERSION" >> "$GITHUB_OUTPUT"
 
       # ==================== 构建通道 ====================
       # 正式：取官方正式版 Release 的 APK 和标签提交。
@@ -376,9 +365,19 @@ jobs:
           path: KernelSU
           key: ksu-mgr-${{ github.run_id }}-${{ github.run_attempt }}
 
+      - name: 获取 SUSFS 版本
+        id: get_susfs_version
+        continue-on-error: true
+        if: ${{ !inputs.cancel_susfs }}
+        run: |
+          ref=$(bash scripts/susfs_fixes/ref.sh "${{ inputs.kernelsu_variant }}" "${{ steps.add_KSU.outputs.ksuCommit }}" gki-android14-6.1)
+          info="https://gitlab.com/simonpunk/susfs4ksu/-/raw/${ref:-gki-android14-6.1}/ksu_module_susfs/module.prop"
+          version=$(curl -fsSL --retry 2 "$info" | awk -F= '$1 == "version" {print $2; exit}')
+          echo "sversion=$version" >> "$GITHUB_OUTPUT"
+
       - name: 添加 SUSFS 模块
         id: add_SUSFS
-        if: inputs.kernelsu_variant != 'KernelSU' && inputs.kernelsu_variant != 'KernelSU-Next'
+        if: ${{ !inputs.cancel_susfs }}
         continue-on-error: true
         run: |
           # 上游 susfs4ksu-module 的 Actions artifacts 已全部过期，
@@ -449,10 +448,6 @@ jobs:
             SUS_ROW="⛔ 禁用"
           else
             SUS_ROW="✅ 启用"
-          fi
-
-          if [[ "$VARIANT" == KernelSU || "$VARIANT" == KernelSU-Next ]]; then
-            SUS_ROW="➖ 不适用（上游内置配置）"
           fi
 
           DS_SLOT="${{ inputs.droidspaces }}"

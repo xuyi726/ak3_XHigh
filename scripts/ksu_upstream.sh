@@ -27,7 +27,9 @@ else
   git -C KernelSU checkout -q "$branch"
 fi
 version=$((30000 + $(git -C KernelSU rev-list --count HEAD)))
-bash "$GITHUB_WORKSPACE/scripts/ksu_post_setup.sh" KernelSU upstream
+if [[ "${ENABLE_SUSFS:-false}" != true ]]; then
+  bash "$GITHUB_WORKSPACE/scripts/ksu_post_setup.sh" KernelSU upstream
+fi
 
 ln -sfn "$(realpath --relative-to="$drivers" KernelSU/kernel)" "$drivers/kernelsu"
 test -f "$drivers/kernelsu/Kconfig"
@@ -41,4 +43,4 @@ grep -qF 'source "drivers/kernelsu/Kconfig"' "$drivers/Kconfig" || {
   exit 1
 }
 echo "KSUVER=$version" >> "$GITHUB_ENV"
-echo "$variant $version ($(git -C KernelSU rev-parse --short HEAD))，使用上游内置配置，跳过 SUSFS 和 KPM"
+echo "$variant $version ($(git -C KernelSU rev-parse --short HEAD))，使用上游内置配置，跳过 KPM"

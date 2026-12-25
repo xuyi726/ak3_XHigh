@@ -9,16 +9,16 @@ set -eo pipefail
 
 echo "应用 SUSFS 补丁..."
 
+case "$KSU_VARIANT" in
+  KernelSU|KernelSU-Next)
+    bash "$GITHUB_WORKSPACE/scripts/susfs_fixes/driver.sh"
+    ;;
+esac
+
 SUSFS_PATCH="50_add_susfs_in_gki-$ANDROID_VERSION-$KERNEL_VERSION.patch"
 cp "$SUSFS4KSU/kernel_patches/$SUSFS_PATCH" ./common/
 cp "$SUSFS4KSU"/kernel_patches/fs/* ./common/fs/
 cp "$SUSFS4KSU"/kernel_patches/include/linux/* ./common/include/linux/
-
-case "$KSU_VARIANT" in
-  "SukiSU-Nova"|"BakaSU")
-    echo "SukiSU-Nova/BakaSU 使用内置 SUSFS 支持"
-    ;;
-esac
 
 cd "$KERNEL_ROOT/common"
 CURRENT_SUB="$SUB_LEVEL"
