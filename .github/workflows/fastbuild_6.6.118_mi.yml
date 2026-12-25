@@ -23,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       ksu_type:
-        description: '内置 KernelSU（FinaSU / BakaSU / SukiSU-Nova，默认 FinaSU）'
+        description: '内置 KernelSU（默认 FinaSU，原版 kernelsu 和 ksunext 自动跳过 SUSFS、KPM）'
         required: true
         type: choice
         default: 'finasu'
@@ -31,6 +31,8 @@ on:
           - 'finasu'
           - 'bakasu'
           - 'sukisu-nova'
+          - 'kernelsu'
+          - 'ksunext'
       build_channel:
         description: '构建通道（正式=官方 Release 发行版，最新=上游最新提交）'
         required: false
@@ -107,7 +109,7 @@ jobs:
     uses: ./.github/workflows/get-manager.yml
     secrets: inherit
     with:
-      kernelsu_variant: ${{ inputs.ksu_type == 'finasu' && 'FinaSU' || inputs.ksu_type == 'bakasu' && 'BakaSU' || 'SukiSU-Nova' }}
+      kernelsu_variant: ${{ inputs.ksu_type == 'finasu' && 'FinaSU' || inputs.ksu_type == 'bakasu' && 'BakaSU' || inputs.ksu_type == 'kernelsu' && 'KernelSU' || inputs.ksu_type == 'ksunext' && 'KernelSU-Next' || 'SukiSU-Nova' }}
       build_channel: ${{ inputs.build_channel }}
       kernel_version: ${{ inputs.kernel_version }}
       # 本工作流选项集与通用内核/6.12 快速构建都不同，构建总结按 mi15 档案渲染（只列真实选项）；
@@ -128,6 +130,8 @@ jobs:
     # 管理器作业失败时仍继续构建，ksuCommit 为空时跟随各变体分支 HEAD
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
+    env:
+      ENABLE_SUSFS: ${{ inputs.susfs_enable && inputs.ksu_type != 'kernelsu' && inputs.ksu_type != 'ksunext' }}
     permissions:
       actions: write
       contents: read
@@ -335,7 +339,11 @@ jobs:
           KSU_PIN_CERT_HASH: ${{ needs.get-ksu-manager.outputs.managerCertHash }}
         run: |
           cd kernel_workspace
-          if [[ "$KSU_TYPE" == "finasu" ]]; then
+          if [[ "$KSU_TYPE" == "kernelsu" || "$KSU_TYPE" == "ksunext" ]]; then
+            KSU_TYPENAME=KernelSU
+            if [[ "$KSU_TYPE" == "ksunext" ]]; then KSU_TYPENAME=KernelSU-Next; fi
+            bash "$GITHUB_WORKSPACE/scripts/ksu_upstream.sh" "$KSU_TYPENAME" "$KSU_PIN"
+          elif [[ "$KSU_TYPE" == "finasu" ]]; then
             KSU_TYPENAME="FinaSU"
             echo "正在配置FinaSU..."
             # 目录可能来自上一轮残留或旧缓存，clone 前先清掉
@@ -393,7 +401,7 @@ jobs:
             KSU_VERSION_SCRIPT="$GITHUB_WORKSPACE/.github/scripts/ksu-version.sh"
             [ -f "$KSU_VERSION_SCRIPT" ] || { echo "::error::缺少 $KSU_VERSION_SCRIPT（检出时未包含 .github/scripts）"; exit 1; }
             # 开启 SUSFS 时用 builtin 分支（内建 SUSFS 支持与 Inline hook），关闭时用 main
-            if [[ "${{ github.event.inputs.susfs_enable }}" == "true" ]]; then
+            if [[ "${{ env.ENABLE_SUSFS }}" == "true" ]]; then
               SUKISU_NOVA_BRANCH=builtin
             else
               SUKISU_NOVA_BRANCH=main
@@ -485,7 +493,7 @@ jobs:
           bash "$GITHUB_WORKSPACE/scripts/sukisu_nova_compat/apply.sh" KernelSU
 
       - name: 应用 KernelSU & SUSFS 补丁
-        if: inputs.susfs_enable
+        if: env.ENABLE_SUSFS == 'true'
         run: |
           cd kernel_workspace
           # 与主 6.6 管线（其他机型）同源：统一 susfs4ksu gki-android15-6.6 + susfs_fixes，
@@ -503,7 +511,7 @@ jobs:
         run: python3 "$GITHUB_WORKSPACE/scripts/finasu_compat/disable_path_hide.py"
 
       - name: 应用 Unicode 零宽绕过修复
-        if: inputs.susfs_enable
+        if: env.ENABLE_SUSFS == 'true'
         run: |
           cd kernel_workspace/common
           if ! grep -q 'ignore_init' fs/unicode/mkutf8data.c; then
@@ -518,7 +526,7 @@ jobs:
           fi
 
       - name: 添加SUSFS 配置项
-        if: inputs.susfs_enable
+        if: env.ENABLE_SUSFS == 'true'
         run: |
           cd kernel_workspace
           echo "CONFIG_KSU_SUSFS=y" >> ./common/arch/arm64/configs/gki_defconfig
@@ -541,13 +549,13 @@ jobs:
         run: |
           cd kernel_workspace
           echo "CONFIG_KSU=y" >> ./common/arch/arm64/configs/gki_defconfig
-          if [[ "${{ github.event.inputs.susfs_enable }}" == "false" ]]; then
+          if [[ "${{ env.ENABLE_SUSFS }}" == "false" && "$KSU_TYPENAME" != KernelSU && "$KSU_TYPENAME" != KernelSU-Next ]]; then
             echo "CONFIG_KSU_SUSFS=n" >> ./common/arch/arm64/configs/gki_defconfig
           fi
           # FinaSU + SUSFS：Inline 后端由 FinaSU 自带的直调点检查脚本判定（与主 6.6 管线一致）；
           # 检查不通过走默认 Tracepoint，编译仍失败时由编译步骤删配置回退重编
           FINASU_INLINE=0
-          if [[ "${{ github.event.inputs.ksu_type }}" == "finasu" && "${{ github.event.inputs.susfs_enable }}" == "true" ]]; then
+          if [[ "${{ github.event.inputs.ksu_type }}" == "finasu" && "${{ env.ENABLE_SUSFS }}" == "true" ]]; then
             chmod +x ./KernelSU/kernel/tools/check_susfs_inline.sh 2>/dev/null || true
             if grep -q '^config KSU_HOOK_SUSFS_INLINE' ./KernelSU/kernel/Kconfig 2>/dev/null \
               && bash ./KernelSU/kernel/tools/check_susfs_inline.sh common >/dev/null 2>&1; then
@@ -566,7 +574,7 @@ jobs:
           # default y，但上游改默认或换分支都会掉回默认值，这里显式打开）。
           # 前置校验：Kconfig 有该选项，且 fs/exec.c 里确实有 SUSFS 直调点
           # （ksu_handle_execveat），缺调用点时保持默认后端，避免编不过。
-          if [[ "${{ github.event.inputs.ksu_type }}" == "sukisu-nova" && "${{ github.event.inputs.susfs_enable }}" == "true" ]]; then
+          if [[ "${{ github.event.inputs.ksu_type }}" == "sukisu-nova" && "${{ env.ENABLE_SUSFS }}" == "true" ]]; then
             if grep -q '^config KSU_SUSFS_INLINE_HOOK' ./KernelSU/kernel/Kconfig 2>/dev/null \
               && grep -q 'ksu_handle_execveat' ./common/fs/exec.c 2>/dev/null; then
               sed -i '/^CONFIG_KSU_SUSFS_INLINE_HOOK=/d' ./common/arch/arm64/configs/gki_defconfig
@@ -961,6 +969,9 @@ jobs:
               ui_print "KP-N module Not Found, skipping KP-N module installation..."
           fi
           EOF
+          if [[ "$KSU_TYPENAME" == KernelSU || "$KSU_TYPENAME" == KernelSU-Next ]]; then
+            sed -i "s/^kernel.string=.*/kernel.string=GKI Kernel ($KSU_TYPENAME)/" anykernel.sh
+          fi
           bash "$GITHUB_WORKSPACE/scripts/ksu_post_setup.sh" --finalize anykernel.sh
           cp ../common/out/arch/arm64/boot/Image ./Image
           if [[ ! -f ./Image ]]; then
@@ -991,8 +1002,8 @@ jobs:
           echo "Kernel build version: ${{ inputs.kernel_version }}" >> ./ak3.log
           echo "KSU Branch: ${KSU_TYPENAME}" >> ./ak3.log
           echo "KSU Ver: ${KSUVER}" >> ./ak3.log
-          echo "susfs: ${{ github.event.inputs.susfs_enable }}" >> ./ak3.log
-          echo "KPM: ${{ github.event.inputs.kpm_enable }}" >> ./ak3.log
+          echo "susfs: ${{ env.ENABLE_SUSFS }}" >> ./ak3.log
+          echo "KPM: ${{ inputs.kpm_enable && inputs.ksu_type == 'sukisu-nova' }}" >> ./ak3.log
           echo "IPset: ${{ github.event.inputs.better_net }}" >> ./ak3.log
           echo "BBR&Brutal: ${{ github.event.inputs.bbr_enable }}" >> ./ak3.log
           echo "BBG: ${{ github.event.inputs.baseband_guard }}" >> ./ak3.log

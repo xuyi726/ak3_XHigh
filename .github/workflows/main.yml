@@ -34,12 +34,14 @@ on:
 
       # ==================== KernelSU 配置 ====================
       kernelsu_variant:
-        description: "KernelSU 变体"
+        description: "KernelSU 变体（原版 KernelSU 和 KernelSU-Next 自动跳过 SUSFS、KPM）"
         type: choice
         options:
           - SukiSU-Nova
           - BakaSU
           - FinaSU
+          - KernelSU
+          - KernelSU-Next
         default: BakaSU
 
       build_channel:
@@ -441,11 +443,7 @@ jobs:
       - name: 设置显示名称
         run: |
           # KSU 显示名称
-          case "${{ inputs.kernelsu_variant }}" in
-            "SukiSU-Nova")    KSU_NAME="SukiSU-Nova" ;;
-            "BakaSU")  KSU_NAME="BakaSU" ;;
-            "FinaSU")  KSU_NAME="FinaSU" ;;
-          esac
+          KSU_NAME="${{ inputs.kernelsu_variant }}"
           echo "KSU_NAME=$KSU_NAME" >> $GITHUB_ENV
 
           # 版本信息（内核侧已对齐官方上传构建时，实际内核 KSU 版本 = managerVer，
@@ -456,13 +454,18 @@ jobs:
           fi
           SUS_VER="${{ needs.get-manager.outputs.susVer }}"
           echo "KSU_VER=$KSU_VER" >> $GITHUB_ENV
+          if [[ "$KSU_NAME" == KernelSU || "$KSU_NAME" == KernelSU-Next ]]; then
+            SUS_VER="未启用"
+          fi
           echo "SUS_VER=$SUS_VER" >> $GITHUB_ENV
 
           # 功能开关显示
           echo "LZ4_STATUS=${{ inputs.use_zram && '开启' || '未开启' }}" >> $GITHUB_ENV
           echo "BBG_STATUS=${{ inputs.use_bbg && '开启' || '未开启' }}" >> $GITHUB_ENV
           echo "REKERNEL_STATUS=${{ inputs.use_rekernel && '开启' || '未开启' }}" >> $GITHUB_ENV
-          if [[ "${{ inputs.use_kpm }}" == enabled* ]]; then
+          if [[ "$KSU_NAME" == KernelSU || "$KSU_NAME" == KernelSU-Next ]]; then
+            echo "KPM_STATUS=不适用" >> $GITHUB_ENV
+          elif [[ "${{ inputs.use_kpm }}" == enabled* ]]; then
             echo "KPM_STATUS=开启（未修补）" >> $GITHUB_ENV
           elif [[ "${{ inputs.use_kpm }}" == patched* ]]; then
             echo "KPM_STATUS=开启（构建时修补）" >> $GITHUB_ENV
@@ -482,7 +485,13 @@ jobs:
           # 网络增强 (BBRv3 / IPSet / Qdisc / CIFS)
           echo "NET_ENHANCE_STATUS=${{ inputs.use_net_enhance && '开启' || '未开启' }}" >> $GITHUB_ENV
 
-          # Hook 类型
+          if [[ "$KSU_NAME" == KernelSU || "$KSU_NAME" == KernelSU-Next ]]; then
+            echo "HOOK_TYPE=上游默认" >> $GITHUB_ENV
+            echo "MOUNT_TYPE=上游默认" >> $GITHUB_ENV
+            echo "RELEASE_NAME=GKI Kernel: $KSU_NAME $KSU_VER" >> $GITHUB_ENV
+            echo "RELEASE_HEADER=**$KSU_NAME $KSU_VER**" >> $GITHUB_ENV
+            exit 0
+          fi
           echo "HOOK_TYPE=SUSFS Inline Hooks" >> $GITHUB_ENV
 
           # Mount 类型（FinaSU 使用 metamodule 模块架构）
@@ -532,7 +541,8 @@ jobs:
                 BRANCH="builtin"
               fi
               ;;
-            "BakaSU") BRANCH="main" ;;
+            "BakaSU"|"KernelSU") BRANCH="main" ;;
+            "KernelSU-Next") BRANCH="dev" ;;
             "FinaSU") BRANCH="master" ;;
             *) echo "错误: 未知变体" >&2; exit 1 ;;
           esac
@@ -549,6 +559,8 @@ jobs:
           case "${{ inputs.kernelsu_variant }}" in
             "SukiSU-Nova") REPO_URL="https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git"; REPO_WEB="https://git.nya.shirkneko.top:20003/shirkneko/SukiSU" ;;
             "BakaSU") REPO_URL="https://github.com/Baka-SU/BakaSU.git"; REPO_WEB="https://github.com/Baka-SU/BakaSU" ;;
+            "KernelSU") REPO_WEB="https://github.com/tiann/KernelSU"; REPO_URL="$REPO_WEB.git" ;;
+            "KernelSU-Next") REPO_WEB="https://github.com/KernelSU-Next/KernelSU-Next"; REPO_URL="$REPO_WEB.git" ;;
             "FinaSU") REPO_URL="https://github.com/LyraVoid/FinaSU.git"; REPO_WEB="https://github.com/LyraVoid/FinaSU" ;;
           esac
 
@@ -562,6 +574,13 @@ jobs:
             fi
           fi
 
+          if [[ "$KSU_NAME" == KernelSU || "$KSU_NAME" == KernelSU-Next ]]; then
+            KSU_REF="${{ needs.get-manager.outputs.ksuCommit }}"
+            KSU_URL="$REPO_WEB/commit/$KSU_REF"
+            if [[ -n "$CHANNEL_TAG" ]]; then
+              echo "BRANCH_INFO=release/$CHANNEL_TAG" >> "$GITHUB_ENV"
+            fi
+          fi
           if [ -z "${KSU_REF:-}" ] && [ -n "${CHANNEL_TAG:-}" ]; then
             # 正式通道：取 Release 标签指向的提交（annotated tag 优先解引用）
             COMMIT_HASH=$(git ls-remote $REPO_URL "refs/tags/${CHANNEL_TAG}^{}" | awk '{ print $1 }')
@@ -587,6 +606,7 @@ jobs:
       # ==================== 获取 SUSFS 提交信息 ====================
       # 获取各版本 SUSFS 的 Git 提交信息
       - name: 获取 SUSFS 提交信息
+        if: inputs.kernelsu_variant != 'KernelSU' && inputs.kernelsu_variant != 'KernelSU-Next'
         run: |
           GITLAB_OWNER="simonpunk"
           GITLAB_REPO="susfs4ksu"
@@ -656,6 +676,22 @@ jobs:
             echo "- 未获取到本次构建对应的 SUSFS 提交信息" > susfs_commits.md
           fi
 
+          SUSFS_REFS=""
+          SUSFS_FOOTER=""
+          SUSFS_ASSET=""
+          CHECK_ITEMS="root 和模块"
+          if [[ "$KSU_NAME" != KernelSU && "$KSU_NAME" != KernelSU-Next ]]; then
+            SUSFS_REFS=$(printf '**SUSFS4KSU**\n\n%s' "$(cat susfs_commits.md)")
+            SUSFS_ASSET='| `susfs-*.zip` | SUSFS 配套模块 |'
+            CHECK_ITEMS="root、模块和 SUSFS"
+            SUSFS_FOOTER=$(cat <<'NOTES'
+          ---
+          推荐模块：https://github.com/sidex15/ksu_module_susfs
+
+          Unicode 零宽绕过修复请使用 Xposed 模块：https://github.com/5ec1cff/FuseFixer
+          NOTES
+            )
+          fi
           cat > release_body.md << EOF
           ## GKI Kernel Release
 
@@ -695,7 +731,7 @@ jobs:
           | \`*-AnyKernel3.zip\` | AnyKernel3 内核刷入包 |
           | \`*.img\` | boot、vendor_boot 等镜像文件 |
           | \`*.apk\` | Root 管理器 |
-          | \`susfs-*.zip\` | SUSFS 配套模块 |
+          $SUSFS_ASSET
 
           > [!IMPORTANT]
           > 刷入前请备份原厂 Boot 镜像。
@@ -707,7 +743,7 @@ jobs:
 
           ### 正常启动
 
-          安装或更新 KernelSU 管理器后，检查 root、模块和 SUSFS 状态是否正常。
+          安装或更新 KernelSU 管理器后，检查 $CHECK_ITEMS 状态是否正常。
 
           ### 无法启动
 
@@ -724,23 +760,19 @@ jobs:
 
           - $KSU_NAME: [\`$KSU_DISPLAY_REF\`]($KSU_URL)
 
-          **SUSFS4KSU**
-
-          $(cat susfs_commits.md)
-
+          $SUSFS_REFS
           </details>
-
-          ---
-
-          推荐模块：https://github.com/sidex15/ksu_module_susfs
-
-          Unicode 零宽绕过修复请使用 Xposed 模块：https://github.com/5ec1cff/FuseFixer
+          $SUSFS_FOOTER
           EOF
 
       # ==================== 生成版本标签 ====================
       # 根据 SUSFS 版本生成递增的发布标签
       - name: 生成版本标签
         run: |
+          if [[ "$KSU_NAME" == KernelSU || "$KSU_NAME" == KernelSU-Next ]]; then
+            echo "NEW_TAG=$KSU_NAME-$KSU_VER-r$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
+            exit 0
+          fi
           # 获取 SUSFS 版本，如果 get-manager 被跳过则使用默认值
           SUS_VERSION="${{ needs.get-manager.outputs.susVer }}"
           if [ -z "$SUS_VERSION" ]; then
@@ -748,10 +780,10 @@ jobs:
             SUS_VERSION="1.0.0"
           fi
 
-          # Query the latest full tag with retries; fall back to empty on failure
+          # 原版和 Next 的标签独立编号，不应重置其他变体的发布序号。
           FULL_TAG=""
           for i in 1 2 3; do
-            FULL_TAG=$(gh api repos/$REPO_OWNER/$REPO_NAME/tags --jq '.[0].name' 2>/dev/null) && [ -n "$FULL_TAG" ] && break
+            FULL_TAG=$(gh api "repos/$REPO_OWNER/$REPO_NAME/tags?per_page=100" --jq '[.[].name | select(startswith("KernelSU-") | not)][0] // empty' 2>/dev/null) && [ -n "$FULL_TAG" ] && break
             FULL_TAG=""
             sleep 3
           done

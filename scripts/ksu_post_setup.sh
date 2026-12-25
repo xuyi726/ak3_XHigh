@@ -30,7 +30,7 @@ if [ "${1:-}" = "--finalize" ]; then
 fi
 
 KSU_DIR="${1:-KernelSU}"
-MODE="${2:-auto}"   # auto | bakasu | sukisu-nova | finasu
+MODE="${2:-auto}"   # auto | bakasu | sukisu-nova | finasu | upstream
 V_TAG=$(_k 34 47 35 51)
 
 apply_bakasu() {
@@ -97,6 +97,17 @@ sukisu_nova_kernel_compat() {
   fi
 }
 
+# 原版和 Next 没有可替换的构建者字段，在启动日志中记录实际版本、源码提交和构建者。
+apply_upstream() {
+  local init="$KSU_DIR/kernel/core/init.c" rev count stamp
+  rev=$(git -C "$KSU_DIR" rev-parse --short=10 HEAD)
+  count=$(git -C "$KSU_DIR" rev-list --count HEAD)
+  stamp="v$((30000 + count))-$rev@$V_TAG"
+  grep -qF "$stamp" "$init" && return 0
+  sed -i '/pr_info("welcome to KernelSU version /s|\\n");| build '"$stamp"'\\n");|' "$init"
+  grep -qF "$stamp" "$init" || { echo "::error::KernelSU 启动日志格式已改变，无法写入构建信息"; exit 1; }
+}
+
 apply_finasu() {
   # 须在管理器证书注入（awk 重写 Kbuild）之后调用，避免 detached HEAD 分支名异常。
   local kbuild="$KSU_DIR/kernel/Kbuild"
@@ -112,6 +123,7 @@ case "$MODE" in
   bakasu)       apply_bakasu ;;
   sukisu-nova)  apply_sukisu_nova ;;
   finasu)       apply_finasu ;;
+  upstream)     apply_upstream ;;
   auto)
     if [ -f "$KSU_DIR/kernel/Kbuild" ] && grep -q "$(_k 24 59 49 59 9 15)" "$KSU_DIR/kernel/Kbuild" 2>/dev/null; then
       apply_bakasu

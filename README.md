@@ -2,7 +2,7 @@
 
 # GKI KernelSU SUSFS
 
-**Automated GKI Kernel Builds | SukiSU-Nova / BakaSU / FinaSU + SUSFS Integration**
+**Automated GKI Kernel Builds | KernelSU / KernelSU-Next / SukiSU-Nova / BakaSU / FinaSU**
 
 [![Release](https://img.shields.io/github/v/release/LingLuo17/AnyKernel3?label=Release&style=flat-square&logo=github&logoColor=white&color=2ea44f)](https://github.com/LingLuo17/AnyKernel3/releases)
 [![Coolapk](https://img.shields.io/badge/Follow-Coolapk-3DDC84?style=flat-square&logo=android&logoColor=white)](http://www.coolapk.com/u/38407386)
@@ -23,6 +23,8 @@ Built upon [AnyKernel3](https://github.com/osm0sis/AnyKernel3), this repository 
 - The build workflows are adapted from [zzh20188/GKI_KernelSU_SUSFS](https://github.com/zzh20188/GKI_KernelSU_SUSFS) and [Wild Kernels](https://github.com/WildKernels/GKI_KernelSU_SUSFS)
 - 6.12.69 GKI 工作流（[`fastbuild_6.12.69_gki.yml`](.github/workflows/fastbuild_6.12.69_gki.yml)）：拉取 `cctv18/android_gki_kernel_common` 内核源码与 `cctv18/oneplus_sm8650_toolchain`（LLVM/Clang 19 + Rust）工具链快速构建
 - 6.6 米系快速构建工作流（[`fastbuild_6.6.118_mi.yml`](.github/workflows/fastbuild_6.6.118_mi.yml)）：拉取 AOSP `android15-6.6` 内核源码与 LLVM/Clang 18 工具链，默认 6.6.118、可选 6.6.144；6.6.118 的内核后缀填版本号之后的部分，6.6.144 的内核后缀填完整 uname（整段原样作为 uname，例如 `6.6.144-xxxx`）
+- 选择 [原版 KernelSU](https://github.com/tiann/KernelSU) 或 [KernelSU-Next](https://github.com/KernelSU-Next/KernelSU-Next) 时，快速构建分别选 `kernelsu`、`ksunext`。两者采用上游内置配置，自动跳过 SUSFS、配套模块和 KPM。常规构建默认 BakaSU，快速构建默认 FinaSU。
+- 正式通道使用普通版 Release APK 和对应标签。最新通道使用默认分支成功构建的普通版管理器及同一提交，原版为 `main`，Next 为 `dev`。管理器获取失败时，内核沿用默认分支 HEAD 回退策略。
 - Flashing rule: ***It can be flashed as long as the kernel version matches.***
 
 ## Supported Kernel Versions
@@ -39,7 +41,7 @@ Built upon [AnyKernel3](https://github.com/osm0sis/AnyKernel3), this repository 
 
 | Feature | Description |
 |:---|:---|
-|  KernelSU Variants | Supports SukiSU-Nova / BakaSU / FinaSU variants, selectable at build time |
+|  KernelSU Variants | Choose KernelSU, KernelSU-Next, SukiSU-Nova, BakaSU or FinaSU |
 |  Manager Channel | Choose a stable or test version of the manager to build AK3 |
 |  SUSFS | Kernel-level hiding working with KSU to complete environment spoofing |
 |  ZRAM LZ4 | ZRAM Compression Algorithm Patch |
@@ -56,7 +58,7 @@ Built upon [AnyKernel3](https://github.com/osm0sis/AnyKernel3), this repository 
 2. Go to the **Actions** page and pick the workflow for your kernel version
 3. Click **Run workflow** and fill in the parameters as needed:
    - `android_version` / `kernel_version` / `sub_level` / `os_patch_level`
-   - `ksu_variant`: KernelSU variant (SukiSU-Nova / BakaSU / FinaSU)
+   - Choose the built-in KernelSU variant using `kernelsu_variant` or `ksu_type` (fast builds).
    - `build_channel`: manager channel
      - `正式 (Release)` builds AK3 with the stable version of the manager.
      - `最新 (HEAD)` builds AK3 with the test version of the manager.

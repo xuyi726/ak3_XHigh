@@ -195,6 +195,10 @@ jobs:
             else
               git clone --filter=blob:none --no-checkout https://git.nya.shirkneko.top:20003/shirkneko/SukiSU.git KernelSU
             fi
+          elif [ "${{ inputs.kernelsu_variant }}" == "KernelSU" ]; then
+            git clone --filter=blob:none --no-checkout https://github.com/tiann/KernelSU.git KernelSU
+          elif [ "${{ inputs.kernelsu_variant }}" == "KernelSU-Next" ]; then
+            git clone --filter=blob:none --no-checkout https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU
           elif [ "${{ inputs.kernelsu_variant }}" == "BakaSU" ]; then
             echo "This is the BakaSU variant"
             git clone https://github.com/Baka-SU/BakaSU.git KernelSU
@@ -218,15 +222,18 @@ jobs:
           if [ "${{ inputs.kernelsu_variant }}" == "SukiSU-Nova" ]; then
             # 版本公式随上游发布调整（VERSION_BASE/OFFSET 与加减号都会变），按源码求值
             KSU_VERSION=$(bash "$GITHUB_WORKSPACE/.github/scripts/ksu-version.sh" . origin/main)
-          elif [ "${{ inputs.kernelsu_variant }}" == "FinaSU" ]; then
-            # FinaSU 内核 Kbuild 与管理器 build.gradle.kts 均以 30000 + git 提交数计算版本
-            KSU_VERSION=$((30000 + KSU_GIT_VERSION))
-          else
+          elif [ "${{ inputs.kernelsu_variant }}" == "BakaSU" ]; then
             KSU_VERSION=$((30700 + KSU_GIT_VERSION))
+          else
+            KSU_VERSION=$((30000 + KSU_GIT_VERSION))
           fi
           echo $KSU_VERSION
           echo "KSU_VERSION=$KSU_VERSION" >> $GITHUB_ENV
 
+          if [[ "${{ inputs.kernelsu_variant }}" == KernelSU || "${{ inputs.kernelsu_variant }}" == KernelSU-Next ]]; then
+            echo "kversion=$KSU_VERSION" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # 计算SUSFS版本号
           INFO="https://gitlab.com/simonpunk/susfs4ksu/-/raw/gki-android14-6.1/ksu_module_susfs/module.prop"
           SUS_VERSION=$(curl -s $INFO | awk -F '=' '$1 == "version" { print $2 }')
@@ -251,22 +258,15 @@ jobs:
           echo "构建通道: $CHANNEL_RAW -> $CHANNEL_KIND (pin_mode=$PIN_MODE)"
 
           case "${{ inputs.kernelsu_variant }}" in
-            "BakaSU")
-              REPO="Baka-SU/BakaSU"
-              PREF="arm64"
-              API_BASE="https://api.github.com/repos/Baka-SU/BakaSU"
-              GIT_URL="https://github.com/Baka-SU/BakaSU.git"
-              AUTH_HEADER="Authorization: token ${{ secrets.GITHUB_TOKEN }}"
-              ;;
-            "FinaSU")
-              REPO="LyraVoid/FinaSU"
-              PREF="universal"
-              API_BASE="https://api.github.com/repos/LyraVoid/FinaSU"
-              GIT_URL="https://github.com/LyraVoid/FinaSU.git"
-              AUTH_HEADER="Authorization: token ${{ secrets.GITHUB_TOKEN }}"
-              ;;
+            BakaSU) REPO="Baka-SU/BakaSU"; PREF="arm64" ;;
+            FinaSU) REPO="LyraVoid/FinaSU"; PREF="universal" ;;
+            KernelSU) REPO="tiann/KernelSU"; PREF="kernelsu" ;;
+            KernelSU-Next) REPO="KernelSU-Next/KernelSU-Next"; PREF="ksunext" ;;
             *) echo "::error::未知变体"; exit 1 ;;
           esac
+          API_BASE="https://api.github.com/repos/$REPO"
+          GIT_URL="https://github.com/$REPO.git"
+          AUTH_HEADER="Authorization: token ${{ secrets.GITHUB_TOKEN }}"
 
           {
             echo "CHANNEL_KIND=$CHANNEL_KIND"
@@ -299,7 +299,8 @@ jobs:
           PICK=""
           if [ -n "$REL_JSON" ]; then
             PICK=$(printf '%s' "$REL_JSON" | jq -r --arg pref "$PREF" '
-              [ .[] | select(.draft == false) ]
+              [ .[] | select(.draft == false)
+                | select(($pref != "kernelsu" and $pref != "ksunext") or (.tag_name | test("^v[0-9]+[.][0-9]+[.][0-9]+$"))) ]
               | map(. + { _ts: (.published_at // .created_at // "") })
               | sort_by(._ts) | reverse
               | map(. + {
@@ -307,6 +308,8 @@ jobs:
                   _apks: [ .assets[]?
                            | select(.name | test("\\.apk$"; "i"))
                            | select(.name | test("(?i)debug|spoofed") | not)
+                           | select($pref != "kernelsu" or (.name | test("^KernelSU_v[^_]+_[0-9]+-release[.]apk$")))
+                           | select($pref != "ksunext" or (.name | test("^KernelSU_Next_v[^_]+_[0-9]+-release[.]apk$")))
                            | select($pref != "arm64" or (.name | test("^BakaSU_.*_[0-9]+-arm64-v8a-release\\.apk$"))) ]
                 })
               | map(. + {
@@ -375,6 +378,7 @@ jobs:
 
       - name: 添加 SUSFS 模块
         id: add_SUSFS
+        if: inputs.kernelsu_variant != 'KernelSU' && inputs.kernelsu_variant != 'KernelSU-Next'
         continue-on-error: true
         run: |
           # 上游 susfs4ksu-module 的 Actions artifacts 已全部过期，
@@ -447,6 +451,10 @@ jobs:
             SUS_ROW="✅ 启用"
           fi
 
+          if [[ "$VARIANT" == KernelSU || "$VARIANT" == KernelSU-Next ]]; then
+            SUS_ROW="➖ 不适用（上游内置配置）"
+          fi
+
           DS_SLOT="${{ inputs.droidspaces }}"
           if [ -z "$DS_SLOT" ] || [ "$DS_SLOT" = "off" ]; then
             DS_ROW="➖ 关闭"
@@ -462,6 +470,9 @@ jobs:
             *)         KPM_ROW="✅ 开启" ;;
           esac
 
+          if [[ "$VARIANT" == KernelSU || "$VARIANT" == KernelSU-Next ]]; then
+            KPM_ROW="➖ 不适用"
+          fi
           if [ "${{ inputs.use_nomount }}" = "true" ]; then
             NOMOUNT_ROW="✅ 启用（CONFIG_NOMOUNT=y）"
           else
@@ -490,7 +501,7 @@ jobs:
           [ -n "$FB_TIME_ROW" ] || FB_TIME_ROW="内置默认（Mon Jul 20 18:34:35 UTC 2026）"
           if { [ "$PROFILE" = "fastbuild" ] || [ "$PROFILE" = "mi15" ]; } && [ "$VARIANT" != "SukiSU-Nova" ]; then
             case "$KPM_ROW" in
-              *关闭*) : ;;
+              *关闭*|*不适用*) : ;;
               *) KPM_ROW="$KPM_ROW（仅 SukiSU-Nova 生效）" ;;
             esac
           fi

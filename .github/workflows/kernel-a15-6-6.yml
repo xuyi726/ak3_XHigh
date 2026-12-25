@@ -8,13 +8,15 @@ on:
   workflow_dispatch:
     inputs:
       kernelsu_variant:
-        description: "KernelSU 变体"
+        description: "KernelSU 变体（原版 KernelSU 和 KernelSU-Next 自动跳过 SUSFS、KPM）"
         required: true
         type: choice
         options:
           - SukiSU-Nova
           - BakaSU
           - FinaSU
+          - KernelSU
+          - KernelSU-Next
         default: BakaSU
       build_channel:
         description: "构建通道（正式=官方 Release 发行版，最新=上游最新提交）"
@@ -195,7 +197,7 @@ jobs:
   build-kernels-a15-6-6:
     name: "6.6.${{ matrix.display_sub || matrix.sub_level }}-${{ matrix.os_patch_level }}"
     needs: get-ksu-manager
-    # 管理器作业被跳过（called_from_main）或失败时不阻塞构建；ksuCommit 为空时回退传入值或 main HEAD
+    # 管理器作业被跳过（called_from_main）或失败时不阻塞构建；ksuCommit 为空时回退传入值或 变体默认分支 HEAD
     if: ${{ !cancelled() }}
     strategy:
       fail-fast: false

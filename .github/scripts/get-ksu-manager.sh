@@ -20,6 +20,8 @@ fi
 case "$VARIANT" in
   "BakaSU") REPO="Baka-SU/BakaSU" ;;
   "FinaSU") REPO="LyraVoid/FinaSU" ;;
+  KernelSU) REPO="tiann/KernelSU"; BRANCH=main; WORKFLOW=build-manager.yml; APK_PREFIX=KernelSU ;;
+  KernelSU-Next) REPO="KernelSU-Next/KernelSU-Next"; BRANCH=dev; WORKFLOW=build-manager-ci.yml; APK_PREFIX=KernelSU_Next ;;
   *) echo "::error::未知变体: $VARIANT"; exit 1 ;;
 esac
 
@@ -28,7 +30,7 @@ ksu_version_of() {
   local ref="$1"
   case "$VARIANT" in
     BakaSU) echo $((30700 + $(git -C KernelSU rev-list --count "$ref"))) ;;
-    FinaSU) echo $((30000 + $(git -C KernelSU rev-list --count "$ref"))) ;;
+    FinaSU|KernelSU|KernelSU-Next) echo $((30000 + $(git -C KernelSU rev-list --count "$ref"))) ;;
   esac
 }
 
@@ -52,6 +54,10 @@ if [ "${MANAGER_SOURCE:-ci}" = "release" ] && [ -n "${REL_APK_URL:-}" ]; then
     CLEAN_NAME=$(basename "$REL_APK" | sed -E 's/-(arm64-v8a|armeabi-v7a|armv7|riscv64|x86_64|x86|universal)-release\.apk$/.apk/')
     MANAGER_VERSION=$(echo "$CLEAN_NAME" | grep -oE '_[0-9]+' | tail -n 1 | tr -d '_')
     if [[ "${MANAGER_VERSION:-}" =~ ^[0-9]+$ ]]; then
+      if [[ $VARIANT == KernelSU || $VARIANT == KernelSU-Next ]] && ! unzip -tq "$REL_APK" AndroidManifest.xml >/dev/null; then
+        echo "::error::$VARIANT 正式版管理器 APK 无效"
+        exit 1
+      fi
       echo "Release 管理器版本: $MANAGER_VERSION（标签 $REL_TAG，提交 ${REL_COMMIT:0:8}）"
 
       REL_KSU_VERSION=$(ksu_version_of "$REL_COMMIT")
@@ -88,8 +94,8 @@ if [ "${MANAGER_SOURCE:-ci}" = "release" ] && [ -n "${REL_APK_URL:-}" ]; then
   rm -rf manager-artifacts && mkdir -p manager-artifacts
 fi
 
-if [ "$VARIANT" = "BakaSU" ] && [ "$CHANNEL_KIND" = "release" ]; then
-  echo "::error::未获取到 BakaSU 正式版管理器"
+if [ "$VARIANT" != "FinaSU" ] && [ "$CHANNEL_KIND" = "release" ]; then
+  echo "::error::未获取到 $VARIANT 正式版管理器"
   exit 1
 fi
 
@@ -173,6 +179,16 @@ if [ "$VARIANT" = "BakaSU" ]; then
     ' <<< "$UPLOADS" >> "$CAND_FILE"
     [ "$(jq '.artifacts | length' <<< "$UPLOADS")" -eq 100 ] || break
   done
+elif [[ $VARIANT == KernelSU || $VARIANT == KernelSU-Next ]]; then
+  # 仅接受上游默认分支的成功构建，不使用 PR、未重签的 manager-gradle 或 manager-spoofed。
+  RUNS=$(gh api "repos/$REPO/actions/workflows/$WORKFLOW/runs?branch=$BRANCH&status=success&per_page=30")
+  jq -r --arg branch "$BRANCH" --arg repo "$REPO" '
+    .workflow_runs[]
+    | select(.conclusion == "success" and .head_branch == $branch)
+    | select(.event == "push" or .event == "workflow_dispatch")
+    | select(.head_repository.full_name == $repo)
+    | [.created_at, .id, .head_sha, .head_branch] | @tsv
+  ' <<< "$RUNS" > "$CAND_FILE"
 else
   # FinaSU 沿用 build-manager.yml 成功构建列表。
   # 注意：runs 列表 API 的排序/缓存在部分仓库不可靠（可能漏掉最新构建），
@@ -248,10 +264,10 @@ while IFS=$'\t' read -r CREATED BUILD_ID CAND_SHA CAND_BRANCH ARTIFACT_URL; do
     ' <<< "$RUN" >/dev/null || continue
     CANDIDATE_LIST="Manager-release"$'\t'"$ARTIFACT_URL"
   else
-    # FinaSU 的 manager-gradle 是未重签的中间产物，只取 manager。
-    ARTIFACTS=$(curl -s -H "Authorization: token $GH_TOKEN" \
-      "https://api.github.com/repos/$REPO/actions/runs/$BUILD_ID/artifacts")
-    CANDIDATE_LIST=$(jq -r '.artifacts[] | select(.name == "manager") | [.name, .archive_download_url] | @tsv' <<< "$ARTIFACTS")
+    # 仅取最终的 manager 产物。
+    ARTIFACTS=$(curl -fsS --retry 2 --max-time 30 -H "Authorization: token $GH_TOKEN" \
+      "https://api.github.com/repos/$REPO/actions/runs/$BUILD_ID/artifacts?per_page=100") || continue
+    CANDIDATE_LIST=$(jq -r '.artifacts[] | select(.name == "manager" and .expired != true) | [.name, .archive_download_url] | @tsv' <<< "$ARTIFACTS")
     [ -n "$CANDIDATE_LIST" ] || continue
   fi
 
@@ -273,6 +289,8 @@ while IFS=$'\t' read -r CREATED BUILD_ID CAND_SHA CAND_BRANCH ARTIFACT_URL; do
   # 从 APK 文件名提取实测 versionCode 作为 artifact 命名
   if [ "$VARIANT" = "BakaSU" ]; then
     APK_FILE=$(find manager-artifacts -type f -name "BakaSU_*-arm64-v8a-release.apk" ! -iname "*wear*" ! -iname "*spoofed*" ! -iname "*debug*" -print -quit)
+  elif [[ $VARIANT == KernelSU || $VARIANT == KernelSU-Next ]]; then
+    APK_FILE=$(find manager-artifacts -type f -name "${APK_PREFIX}_v*-release.apk" ! -iname "*spoofed*" ! -iname "*debug*" -print -quit)
   else
     APK_FILE=$(find manager-artifacts -type f -name "*-arm64-v8a-release.apk" -print -quit)
     if [ -z "$APK_FILE" ]; then
@@ -291,6 +309,10 @@ while IFS=$'\t' read -r CREATED BUILD_ID CAND_SHA CAND_BRANCH ARTIFACT_URL; do
     continue
   fi
 
+  if [[ $VARIANT == KernelSU || $VARIANT == KernelSU-Next ]] && ! unzip -tq "$APK_FILE" AndroidManifest.xml >/dev/null; then
+    echo "跳过构建 $BUILD_ID：$VARIANT 管理器 APK 无效"
+    continue
+  fi
   MANAGER_VERSION="$ACTUAL_VERSION"
   MANAGER_BUILD_ID="$BUILD_ID"
   MANAGER_HEAD_SHA="$CAND_SHA"
@@ -333,6 +355,6 @@ if [ "$VARIANT" == "FinaSU" ]; then
 fi
 
 echo "ksuCommit=$MANAGER_HEAD_SHA" >> "$GITHUB_OUTPUT"
-if [ "$VARIANT" = "BakaSU" ]; then
+if [ "$VARIANT" != "FinaSU" ]; then
   find manager-artifacts -type f -name "*.apk" ! -path "$MANAGER_APK" -delete
 fi

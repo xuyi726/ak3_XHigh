@@ -184,13 +184,15 @@ on:
           - "lts (6.6.166)"
       # ==================== KernelSU 配置 ====================
       kernelsu_variant:
-        description: "KernelSU 变体"
+        description: "KernelSU 变体（原版 KernelSU 和 KernelSU-Next 自动跳过 SUSFS、KPM）"
         required: true
         type: choice
         options:
           - SukiSU-Nova
           - BakaSU
           - FinaSU
+          - KernelSU
+          - KernelSU-Next
         default: BakaSU
 
       build_channel:
@@ -396,7 +398,7 @@ jobs:
   build-custom-kernel:
     name: "${{ needs.resolve-version.outputs.kernel_full }}-${{ needs.resolve-version.outputs.android_version }}-${{ needs.resolve-version.outputs.os_patch_level }}"
     needs: [resolve-version, get-ksu-manager]
-    # 管理器拉取失败时不阻塞内核构建（ksuCommit 为空则内核跟随 main HEAD）
+    # 管理器拉取失败时不阻塞内核构建（ksuCommit 为空则内核跟随 变体默认分支 HEAD）
     if: ${{ !cancelled() && needs.resolve-version.result == 'success' }}
     uses: ./.github/workflows/build.yml
     secrets: inherit
@@ -410,7 +412,7 @@ jobs:
       ksu_variant: ${{ inputs.kernelsu_variant }}
       build_channel: ${{ inputs.build_channel }}
       # 内核侧 KernelSU 检出到官方最新上传 Manager 构建的同一提交，
-      # 使内核 KSU 版本与拉取的管理器安装包严格一致（BakaSU / FinaSU 生效）
+      # 使内核 KSU 版本与拉取的管理器安装包严格一致
       ksu_commit: ${{ needs.get-ksu-manager.outputs.ksuCommit }}
       ksu_cert_size: ${{ needs.get-ksu-manager.outputs.managerCertSize }}
       ksu_cert_hash: ${{ needs.get-ksu-manager.outputs.managerCertHash }}
