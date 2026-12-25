@@ -497,6 +497,11 @@ jobs:
             KSU_VARIANT="$KSU_TYPENAME" OS_PATCH_LEVEL= SUB_LEVEL="${SUB_VERSION%%_*}" \
             bash "$GITHUB_WORKSPACE/scripts/susfs_fixes/apply.sh"
 
+      - name: 禁用 FinaSU 独立 Path Hide
+        if: inputs.ksu_type == 'finasu'
+        working-directory: kernel_workspace
+        run: python3 "$GITHUB_WORKSPACE/scripts/finasu_compat/disable_path_hide.py"
+
       - name: 应用 Unicode 零宽绕过修复
         if: inputs.susfs_enable
         run: |
